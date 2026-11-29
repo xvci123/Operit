@@ -34,6 +34,47 @@ if [ -d "$WORK/node_modules" ]; then
     cp -r "$d" "$STAGE/dsh/node_modules/$n"
   done
 fi
+
+# --- 给安卓补一个纯 JS 版的 require-builtin 绑定（原版没有安卓二进制） ---
+SHIM="$STAGE/dsh/node_modules/node-addon-require-builtin-android-arm64"
+mkdir -p "$SHIM"
+cat > "$SHIM/package.json" <<'JSON'
+{"name":"node-addon-require-builtin-android-arm64","version":"0.0.0-hermes",
+ "main":"index.js","private":true}
+JSON
+cat > "$SHIM/index.js" <<'JS'
+'use strict';
+// Hermes: 安卓上用纯 JS 顶替原生绑定（原包只提供 requireBuiltin 等三个函数）
+const nodeModule = require('node:module');
+const BUILTINS = new Set(nodeModule.builtinModules || []);
+
+function normalize(id) {
+  return typeof id === 'string' && id.startsWith('node:') ? id.slice(5) : id;
+}
+function requireBuiltin(moduleId) {
+  const id = normalize(moduleId);
+  if (!isAllowedInternalId(id)) throw new Error('refusing to require non-builtin id: ' + moduleId);
+  return require(id);
+}
+function isAllowedInternalId(moduleId) {
+  const id = normalize(moduleId);
+  if (typeof id !== 'string' || id.length === 0) return false;
+  return BUILTINS.has(id);
+}
+function getBindingInfo() {
+  return {
+    backend: 'hermes-js-shim',
+    abi: 'napi-v9',
+    platform: process.platform,
+    arch: process.arch,
+    node: process.versions.node,
+  };
+}
+module.exports = { requireBuiltin, isAllowedInternalId, getBindingInfo };
+module.exports.default = module.exports;
+JS
+echo "### HERMES: require-builtin JS 替身已放入"
+
 cd "$STAGE"
 zip -rq9 "$OUT" dsh
 echo "### HERMES: dsh-core.zip = $(du -h "$OUT" | cut -f1) （stage $(du -sh dsh | cut -f1)）"
