@@ -86,7 +86,18 @@ class ProbeActivity : Activity() {
     private fun unzipDsh(): File {
         val dst = File(filesDir, "dsh")
         val marker = File(dst, "dsh/lib/bin.js")
-        if (marker.exists()) { say("DSHA 已解开（跳过）"); return dst }
+        // 版本戳：换了内容就必须重解，否则一直跑旧副本
+        val stamp = File(dst, ".hermes-pack-version")
+        val want = "v" + packageManager.getPackageInfo(packageName, 0).lastUpdateTime
+        if (marker.exists() && stamp.exists() && stamp.readText().trim() == want) {
+            say("DSHA 已解开（同版本，跳过）")
+            return dst
+        }
+        if (dst.exists()) {
+            say("旧副本版本不同，删除重解 ...")
+            dst.deleteRecursively()
+            dst.mkdirs()
+        }
         say("解压 DSHA 核心包 ...")
         val t0 = System.currentTimeMillis()
         ZipInputStream(assets.open("dsh/dsh-core.zip")).use { zis ->
@@ -101,6 +112,7 @@ class ProbeActivity : Activity() {
                 e = zis.nextEntry
             }
         }
+        stamp.writeText(want)
         say("解压耗时 " + ((System.currentTimeMillis() - t0) / 1000) + " 秒，bin.js=" + marker.exists())
         return dst
     }
