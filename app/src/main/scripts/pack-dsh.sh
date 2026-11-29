@@ -74,6 +74,8 @@ module.exports.default = module.exports;
 JS
 echo "### HERMES: require-builtin JS 替身已放入"
 
+python3 "$(dirname "$0")/patch-android.py" "$STAGE"
+
 cd "$STAGE"
 zip -rq9 "$OUT" dsh
 echo "### HERMES: dsh-core.zip = $(du -h "$OUT" | cut -f1) （stage $(du -sh dsh | cut -f1)）"
