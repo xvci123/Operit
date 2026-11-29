@@ -175,7 +175,7 @@ class ProbeActivity : Activity() {
             val reader = proc.inputStream.bufferedReader()
 
             fun send(line: String) { writer.write(line + "\n"); writer.flush() }
-            send("""{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"provider":"deepseek","model":"deepseek-chat","cwd":"${work.absolutePath}"}}""")
+            send("""{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"provider":"deepseek-official","model":"deepseek-v4","cwd":"${work.absolutePath}"}}""")
 
             val deadline = System.currentTimeMillis() + 45000
             var sawAny = false
