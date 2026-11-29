@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="a11y_desc">让 Hermes 读取屏幕内容并代替你点按、滑动。只在你开启后生效，可随时关闭。</string>
+</resources>

@@ -240,6 +240,83 @@ class ProbeActivity : Activity() {
             }
         )
 
+
+        tools.add(
+            McpServer.ToolDef(
+                "read_screen",
+                "读取当前屏幕上所有可见文字、按钮和它们的坐标。想点哪里之前先用它看一眼。",
+                schemaObj(org.json.JSONObject(), emptyList())
+            ) {
+                val a = HermesA11yService.instance
+                if (a == null) {
+                    "无障碍服务没开：请到 设置 → 无障碍 → 已下载的服务 里打开「Node Probe」和「Hermes 读屏与点按」，然后重试。"
+                } else {
+                    a.dumpScreen()
+                }
+            }
+        )
+
+        tools.add(
+            McpServer.ToolDef(
+                "tap",
+                "在屏幕坐标 (x,y) 上点一下。坐标来自 read_screen 读到的 @ 后面的两个数字。",
+                schemaObj(org.json.JSONObject().apply {
+                    put("x", org.json.JSONObject().put("type", "integer").put("description", "横坐标"))
+                    put("y", org.json.JSONObject().put("type", "integer").put("description", "纵坐标"))
+                }, listOf("x", "y"))
+            ) { args ->
+                val a = HermesA11yService.instance
+                val x = args.optInt("x", -1)
+                val y = args.optInt("y", -1)
+                if (a == null) {
+                    "无障碍服务没开，无法点按。"
+                } else if (x < 0 || y < 0) {
+                    "需要 x 和 y 两个坐标"
+                } else if (a.tap(x, y)) {
+                    "已在 ($x,$y) 点了一下"
+                } else {
+                    "点按被系统拒绝"
+                }
+            }
+        )
+
+        tools.add(
+            McpServer.ToolDef(
+                "swipe",
+                "从一点滑到另一点，例如往下翻页。",
+                schemaObj(org.json.JSONObject().apply {
+                    put("x1", org.json.JSONObject().put("type", "integer"))
+                    put("y1", org.json.JSONObject().put("type", "integer"))
+                    put("x2", org.json.JSONObject().put("type", "integer"))
+                    put("y2", org.json.JSONObject().put("type", "integer"))
+                    put("ms", org.json.JSONObject().put("type", "integer").put("description", "滑动耗时毫秒，默认 300"))
+                }, listOf("x1", "y1", "x2", "y2"))
+            ) { args ->
+                val a = HermesA11yService.instance
+                if (a == null) {
+                    "无障碍服务没开，无法滑动。"
+                } else {
+                    val ok = a.swipe(
+                        args.optInt("x1"), args.optInt("y1"),
+                        args.optInt("x2"), args.optInt("y2"),
+                        args.optLong("ms", 300L)
+                    )
+                    if (ok) "已滑动" else "滑动被系统拒绝"
+                }
+            }
+        )
+
+        tools.add(
+            McpServer.ToolDef(
+                "press_back",
+                "按一次系统的返回键。",
+                schemaObj(org.json.JSONObject(), emptyList())
+            ) {
+                val a = HermesA11yService.instance
+                if (a == null) "无障碍服务没开" else if (a.back()) "已按返回" else "返回键被系统拒绝"
+            }
+        )
+
         mcp = McpServer(mcpPort, tools) { line -> say(line) }
         mcp?.start()
     }
@@ -250,6 +327,11 @@ class ProbeActivity : Activity() {
             val pb = ProcessBuilder("/system/bin/sh", "-c", cmd)
             pb.redirectErrorStream(true)
             val proc = pb.start()
+            // 关掉 stdin：否则像 pwd/id 这种命令可能一直等输入，永远不退出
+            try {
+                proc.outputStream.close()
+            } catch (_: Throwable) {
+            }
             val done = java.util.concurrent.CountDownLatch(1)
             val sb = StringBuilder()
             Thread {
@@ -260,10 +342,11 @@ class ProbeActivity : Activity() {
                     done.countDown()
                 }
             }.start()
-            val finished = done.await(20, java.util.concurrent.TimeUnit.SECONDS)
-            if (!finished) {
-                proc.destroy()
-                return "超时（20 秒），已终止\n" + sb.toString().take(2000)
+            done.await(20, java.util.concurrent.TimeUnit.SECONDS)
+            val exited = proc.waitFor(5, java.util.concurrent.TimeUnit.SECONDS)
+            if (!exited) {
+                proc.destroyForcibly()
+                return "命令 20 秒没结束，已强制终止\n" + sb.toString().take(2000)
             }
             val code = proc.exitValue()
             "退出码=$code\n" + sb.toString().take(8000)
@@ -464,11 +547,11 @@ class ProbeActivity : Activity() {
             val exe = File(applicationInfo.nativeLibraryDir, "libnodebin.so")
             val js = File(filesDir, "shellprobe.js")
             js.writeText(
-                "const { execSync } = require('node:child_process');\n" +
-                "function run(c){ try { return 'ok >> ' + execSync(c,{encoding:'utf8',timeout:15000}).trim().split('\\n').join(' | '); } catch(e){ return 'fail >> ' + (e.message||e); } }\n" +
+                "const cp = require('node:child_process');\n" +
+                "function run(cmd){ try { return 'ok >> ' + cp.execFileSync('bash',['-c',cmd],{encoding:'utf8',timeout:15000}).trim().split('\\n').join(' | '); } catch(e){ return 'fail >> ' + (e.message||e); } }\n" +
                 "console.log('PATH=' + process.env.PATH);\n" +
-                "console.log('bash: ' + run('bash -c \"echo hi; uname -m\"'));\n" +
-                "console.log('ls /sdcard: ' + run('bash -c \"ls /sdcard | head -4\"'));\n"
+                "console.log('bash -c echo: ' + run('echo hi; uname -m'));\n" +
+                "console.log('ls /sdcard: ' + run('ls /sdcard | head -4'));\n"
             )
             val pb = ProcessBuilder(exe.absolutePath, js.absolutePath)
             applyEnv(pb)
@@ -588,7 +671,7 @@ class ProbeActivity : Activity() {
                 if (!gotInit && line.contains("\"id\":1")) {
                     gotInit = true
                     say("== 握手成功，发一句话 ==")
-                    send("""{"jsonrpc":"2.0","id":2,"method":"session/prompt","params":{"sessionId":"probe-1","contentBlocks":[{"type":"text","text":"用 phone 这个 MCP 服务器里的工具做三件事：1) 读设备信息 2) 列出手机上的应用 3) 跑一条命令看看当前工作目录。把每一步拿到的真实结果贴给我，最后用一句话总结这台手机的情况。"}]}}""")
+                    send("""{"jsonrpc":"2.0","id":2,"method":"session/prompt","params":{"sessionId":"probe-1","contentBlocks":[{"type":"text","text":"用 phone 服务器上的工具做一次真实操作：1) 先 read_screen 看当前屏幕 2) 用 launch_app 打开 com.android.settings 3) 再 read_screen 一次，看是不是真的到了设置界面 4) 用 press_back 返回 5) 最后一次 read_screen 确认回来了。把每步的真实结果贴给我。"}]}}""")
                 }
                 if (line.contains("\"id\":2")) { say("== 已投递 prompt ==") }
             }
@@ -706,6 +789,13 @@ class ProbeActivity : Activity() {
         netProbe()
         shellProbe()
         startPhoneTools()
+        say(
+            "无障碍服务：" + (if (HermesA11yService.instance != null) {
+                "已开启（读屏/点按可用）"
+            } else {
+                "未开启 —— 读屏和点按要用它，请到 设置 → 无障碍 → 已下载的服务 → Node Probe 打开"
+            })
+        )
 
         btn.setOnClickListener {
             val k = keyIn.text.toString().trim()
