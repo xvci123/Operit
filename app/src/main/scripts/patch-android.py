@@ -34,5 +34,44 @@ def patch_flock(stage: str) -> None:
     print("### HERMES: flock 安卓分支已打")
 
 
+
+
+REQUIRE_BUILTIN_JS = """'use strict';
+// Hermes: 安卓上没有原生绑定，这里直接给出等价实现，绕开 node-addon-native-custom-loader
+const nodeModule = require('node:module');
+const BUILTINS = new Set(nodeModule.builtinModules || []);
+function normalize(id) {
+  return typeof id === 'string' && id.startsWith('node:') ? id.slice(5) : id;
+}
+function isAllowedInternalId(moduleId) {
+  const id = normalize(moduleId);
+  if (typeof id !== 'string' || id.length === 0) return false;
+  return BUILTINS.has(id);
+}
+function requireBuiltin(moduleId) {
+  const id = normalize(moduleId);
+  if (!isAllowedInternalId(id)) throw new Error('refusing to require non-builtin id: ' + moduleId);
+  return require(id);
+}
+function getBindingInfo() {
+  return { mode: 'hermes-js', backend: 'napi', abi: 'napi-v9' };
+}
+function getNativeBindingInfo() { return getBindingInfo(); }
+module.exports = { requireBuiltin, isAllowedInternalId, getBindingInfo, getNativeBindingInfo };
+module.exports.default = module.exports;
+"""
+
+
+def patch_require_builtin(stage: str) -> None:
+    """把 require-builtin 换成纯 JS 实现，彻底不依赖原生加载器。"""
+    p = os.path.join(stage, "dsh/node_modules/node-addon-require-builtin/lib/index.js")
+    if not os.path.exists(p):
+        print("### HERMES: require-builtin 不存在，跳过")
+        return
+    open(p, "w", encoding="utf-8").write(REQUIRE_BUILTIN_JS)
+    print("### HERMES: require-builtin 已换成纯 JS 实现")
+
+
 if __name__ == "__main__":
     patch_flock(sys.argv[1])
+    patch_require_builtin(sys.argv[1])
