@@ -240,6 +240,28 @@ class ProbeActivity : Activity() {
     }
 
 
+    /** 先用 node 直接打一次 HTTPS，确认这台手机上的网络到底通不通（省得靠猜）。 */
+    private fun netProbe() {
+        try {
+            val libDir = prepareLibs()
+            val exe = File(applicationInfo.nativeLibraryDir, "libnodebin.so")
+            val js = "const t=Date.now();" +
+                "require('https').get('https://api.deepseek.com/',r=>{" +
+                "console.log('NET ok status='+r.statusCode+' '+(Date.now()-t)+'ms');r.resume();process.exit(0)})" +
+                ".on('error',e=>{console.log('NET fail code='+e.code+' msg='+e.message);process.exit(1)});" +
+                "setTimeout(()=>{console.log('NET timeout 15s');process.exit(2)},15000);"
+            val pb = ProcessBuilder(exe.absolutePath, "-e", js)
+            pb.environment()["LD_LIBRARY_PATH"] = libDir.absolutePath + ":" + applicationInfo.nativeLibraryDir
+            pb.redirectErrorStream(true)
+            val proc = pb.start()
+            val text = proc.inputStream.bufferedReader().readText().trim()
+            proc.waitFor()
+            say("网络自检：" + (text.lines().firstOrNull().orEmpty().take(180)))
+        } catch (t: Throwable) {
+            say("网络自检异常：" + t.javaClass.simpleName + " / " + t.message)
+        }
+    }
+
     /** 启动 DSHA 的 sdk-minimal 配置，走 JSON-RPC 握手并问一句。 */
     private fun runDshSession(key: String) {
         try {
@@ -414,6 +436,7 @@ class ProbeActivity : Activity() {
 
         say("== probe 启动 ==")
         runNodeExe()
+        netProbe()
 
         btn.setOnClickListener {
             val k = keyIn.text.toString().trim()
