@@ -269,6 +269,12 @@ class ProbeActivity : Activity() {
             bash.setExecutable(true)
         }
         env["PATH"] = binDir.absolutePath + ":/system/bin:/system/xbin"
+        // Termux 版 node 把临时目录编译成了 com.termux 的路径（不存在），
+        // 不指过来的话 DSHA 的 spill / 临时文件都会 ENOENT
+        val tmpDir = File(filesDir, "tmp").apply { mkdirs() }
+        env["TMPDIR"] = tmpDir.absolutePath
+        env["TMP"] = tmpDir.absolutePath
+        env["TEMP"] = tmpDir.absolutePath
         // 没有界面就没有人点"同意"，审批放行为 never；真正的闸由我们自己的策略层管
         env["DSH_PERMISSION_MODE"] = "danger-full-access"
     }

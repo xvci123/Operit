@@ -74,6 +74,83 @@ def patch_require_builtin(stage: str) -> None:
     print("### HERMES: require-builtin 已换成纯 JS 实现")
 
 
+def patch_session_hardlink(stage: str) -> None:
+    """安卓上 Selinux 拒绝硬链接（EACCES），会话落盘因此失败。
+
+    DSHA 用「临时文件 + link()」保证原子发布；这里在 link 被拒时改用 rename()，
+    同一目录下 rename 同样是原子的，语义等价。
+    """
+    p = os.path.join(
+        stage, "dsh/node_modules/@deepseek-ai/dsh-session-persistence-jsonl/lib/index.js"
+    )
+    if not os.path.exists(p):
+        print("### HERMES: session-persistence 不存在，跳过")
+        return
+    s = open(p, encoding="utf-8").read()
+    if "Hermes/Android" in s:
+        print("### HERMES: 会话落盘补丁已打过")
+        return
+    changed = 0
+
+    # 1) import 里补上 rename
+    old_import = 'import { link, lstat, mkdir, mkdtemp, open, readFile, readdir, realpath, rm, stat, truncate } from "node:fs/promises";'
+    new_import = 'import { link, lstat, mkdir, mkdtemp, open, readFile, readdir, realpath, rename, rm, stat, truncate } from "node:fs/promises";'
+    if old_import in s:
+        s = s.replace(old_import, new_import, 1)
+        changed += 1
+
+    # 2) 建会话日志时的 link → rename 兜底
+    old2 = """		let linked = false;
+		try {
+			await link(tmp, finalPath);
+			linked = true;
+		} finally {"""
+    new2 = """		let linked = false;
+		try {
+			await link(tmp, finalPath);
+			linked = true;
+		} catch (hermesLinkErr) {
+			// Hermes/Android: 硬链接被拒（EACCES），改用 rename（同目录原子）
+			await rename(tmp, finalPath);
+			linked = true;
+		} finally {"""
+    if old2 in s:
+        s = s.replace(old2, new2, 1)
+        changed += 1
+
+    # 3) 发布 current 指针时的 link → rename 兜底
+    old3 = """	try {
+		await internals.fs.link(staged, currentPath);
+	} catch (error) {
+		/* v8 ignore else -- a non-collision filesystem error propagates unchanged. */
+		if (isEEXIST(error)) return false;
+		/* v8 ignore next -- the filesystem error is already complete. */
+		throw error;
+	}"""
+    new3 = """	try {
+		await internals.fs.link(staged, currentPath);
+	} catch (error) {
+		if (isEEXIST(error)) return false;
+		// Hermes/Android: 硬链接被拒时改用 rename（同目录原子）
+		try {
+			await internals.fs.rename(staged, currentPath);
+		} catch (hermesErr2) {
+			if (isEEXIST(hermesErr2)) return false;
+			throw hermesErr2;
+		}
+	}"""
+    if old3 in s:
+        s = s.replace(old3, new3, 1)
+        changed += 1
+
+    if changed == 0:
+        print("### HERMES: WARN 会话落盘补丁一处锚点都没命中")
+        return
+    open(p, "w", encoding="utf-8").write(s)
+    print("### HERMES: 会话落盘补丁已打（%d 处）" % changed)
+
+
 if __name__ == "__main__":
     patch_flock(sys.argv[1])
     patch_require_builtin(sys.argv[1])
+    patch_session_hardlink(sys.argv[1])
