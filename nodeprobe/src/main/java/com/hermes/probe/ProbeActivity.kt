@@ -93,6 +93,185 @@ class ProbeActivity : Activity() {
         return "sk-placeholder"
     }
 
+
+    // ============ 手机能力（MCP 工具）第一步：不需要额外授权就能用的 ============
+
+    private var mcp: McpServer? = null
+    private val mcpPort = 8723
+
+    private fun schemaObj(props: org.json.JSONObject, required: List<String>): org.json.JSONObject =
+        org.json.JSONObject().apply {
+            put("type", "object")
+            put("properties", props)
+            put("required", org.json.JSONArray(required))
+            put("additionalProperties", false)
+        }
+
+    private fun strProp(desc: String): org.json.JSONObject =
+        org.json.JSONObject().apply {
+            put("type", "string")
+            put("description", desc)
+        }
+
+    /** 起 MCP 服务器，把手机能力交出去。 */
+    private fun startPhoneTools() {
+        val tools = ArrayList<McpServer.ToolDef>()
+
+        tools.add(
+            McpServer.ToolDef(
+                "device_info",
+                "读取这台手机的基本信息：品牌型号、安卓版本、屏幕分辨率、可用存储、内存。",
+                schemaObj(org.json.JSONObject(), emptyList())
+            ) {
+                val dm = resources.displayMetrics
+                val act = getSystemService(ACTIVITY_SERVICE) as android.app.ActivityManager
+                val mi = android.app.ActivityManager.MemoryInfo()
+                act.getMemoryInfo(mi)
+                val sf = android.os.StatFs(filesDir.absolutePath)
+                val freeMb = sf.availableBytes / 1024 / 1024
+                val totalMb = sf.totalBytes / 1024 / 1024
+                buildString {
+                    appendLine("品牌型号：${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL}")
+                    appendLine("安卓版本：${android.os.Build.VERSION.RELEASE}（API ${android.os.Build.VERSION.SDK_INT}）")
+                    appendLine("CPU 架构：${android.os.Build.SUPPORTED_ABIS.joinToString()}")
+                    appendLine("屏幕：${dm.widthPixels}x${dm.heightPixels}，密度 ${dm.densityDpi}")
+                    appendLine("可用内存：${mi.availMem / 1024 / 1024} MB / 共 ${mi.totalMem / 1024 / 1024} MB")
+                    append("应用私有空间：可用 ${freeMb} MB / 共 ${totalMb} MB")
+                }
+            }
+        )
+
+        tools.add(
+            McpServer.ToolDef(
+                "list_apps",
+                "列出这台手机上可以打开的应用（应用名 + 包名），最多 80 个。",
+                schemaObj(org.json.JSONObject(), emptyList())
+            ) {
+                val pm = packageManager
+                val launchable = pm.getInstalledApplications(0)
+                    .filter { pm.getLaunchIntentForPackage(it.packageName) != null }
+                val sb = StringBuilder("可启动应用 ${launchable.size} 个：\n")
+                launchable.take(80).forEach { ai ->
+                    val label = runCatching { pm.getApplicationLabel(ai).toString() }.getOrDefault(ai.packageName)
+                    sb.append("· ").append(label).append("  (").append(ai.packageName).append(")\n")
+                }
+                sb.toString()
+            }
+        )
+
+        tools.add(
+            McpServer.ToolDef(
+                "launch_app",
+                "打开一个应用（真的要让它出现在屏幕上）。参数 package 是包名，例如 com.tencent.mm。",
+                schemaObj(org.json.JSONObject().apply { put("package", strProp("应用包名")) }, listOf("package"))
+            ) { args ->
+                val pkg = args.optString("package").trim()
+                if (pkg.isEmpty()) {
+                    "需要 package 参数"
+                } else {
+                    val intent = packageManager.getLaunchIntentForPackage(pkg)
+                    if (intent == null) {
+                        "没有这个应用，或者它没有可启动的界面：$pkg"
+                    } else {
+                        intent.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                        runOnUiThread { runCatching { startActivity(intent) } }
+                        "已发出启动请求：$pkg"
+                    }
+                }
+            }
+        )
+
+        tools.add(
+            McpServer.ToolDef(
+                "run_command",
+                "在这台手机上执行一条 shell 命令（手机自带的 sh，不是电脑的 bash）。返回退出码和输出。",
+                schemaObj(org.json.JSONObject().apply {
+                    put("command", strProp("要执行的命令"))
+                }, listOf("command"))
+            ) { args ->
+                val cmd = args.optString("command")
+                if (cmd.isBlank()) "需要 command 参数" else runShell(cmd)
+            }
+        )
+
+        tools.add(
+            McpServer.ToolDef(
+                "clipboard",
+                "读或写手机剪贴板。action=get 读取，action=set 写入（需要 text 参数）。",
+                schemaObj(org.json.JSONObject().apply {
+                    put("action", strProp("get 或 set"))
+                    put("text", strProp("action=set 时要写入的文字"))
+                }, listOf("action"))
+            ) { args ->
+                val cm = getSystemService(CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                when (args.optString("action")) {
+                    "get" -> cm.primaryClip?.getItemAt(0)?.coerceToText(this@ProbeActivity)?.toString()
+                        ?: "（剪贴板是空的）"
+                    "set" -> {
+                        cm.setPrimaryClip(android.content.ClipData.newPlainText("hermes", args.optString("text")))
+                        "已写入剪贴板"
+                    }
+                    else -> "action 只能是 get 或 set"
+                }
+            }
+        )
+
+        tools.add(
+            McpServer.ToolDef(
+                "notify",
+                "在手机通知栏弹一条通知。",
+                schemaObj(org.json.JSONObject().apply {
+                    put("title", strProp("通知标题"))
+                    put("text", strProp("通知内容"))
+                }, listOf("title"))
+            ) { args ->
+                val nm = getSystemService(NOTIFICATION_SERVICE) as android.app.NotificationManager
+                if (android.os.Build.VERSION.SDK_INT >= 26) {
+                    val ch = android.app.NotificationChannel("hermes", "Hermes", android.app.NotificationManager.IMPORTANCE_DEFAULT)
+                    nm.createNotificationChannel(ch)
+                }
+                val n = android.app.Notification.Builder(this@ProbeActivity, "hermes")
+                    .setSmallIcon(android.R.drawable.ic_dialog_info)
+                    .setContentTitle(args.optString("title"))
+                    .setContentText(args.optString("text"))
+                    .build()
+                nm.notify(1001, n)
+                "已发出通知"
+            }
+        )
+
+        mcp = McpServer(mcpPort, tools) { line -> say(line) }
+        mcp?.start()
+    }
+
+    /** 跑一条手机 shell 命令，带超时。 */
+    private fun runShell(cmd: String): String {
+        return try {
+            val pb = ProcessBuilder("/system/bin/sh", "-c", cmd)
+            pb.redirectErrorStream(true)
+            val proc = pb.start()
+            val done = java.util.concurrent.CountDownLatch(1)
+            val sb = StringBuilder()
+            Thread {
+                try {
+                    proc.inputStream.bufferedReader().forEachLine { if (sb.length < 20000) sb.appendLine(it) }
+                } catch (_: Throwable) {
+                } finally {
+                    done.countDown()
+                }
+            }.start()
+            val finished = done.await(20, java.util.concurrent.TimeUnit.SECONDS)
+            if (!finished) {
+                proc.destroy()
+                return "超时（20 秒），已终止\n" + sb.toString().take(2000)
+            }
+            val code = proc.exitValue()
+            "退出码=$code\n" + sb.toString().take(8000)
+        } catch (t: Throwable) {
+            "执行异常：" + t.javaClass.simpleName + " / " + (t.message ?: "")
+        }
+    }
+
     /** 把 assets 里的依赖库复制到私有目录，返回该目录。
      *
      * 安装包本身塞不进软链接，所以包里只存每个库的唯一真实文件，
@@ -409,7 +588,7 @@ class ProbeActivity : Activity() {
                 if (!gotInit && line.contains("\"id\":1")) {
                     gotInit = true
                     say("== 握手成功，发一句话 ==")
-                    send("""{"jsonrpc":"2.0","id":2,"method":"session/prompt","params":{"sessionId":"probe-1","contentBlocks":[{"type":"text","text":"先列出你现在拥有的全部工具名，然后用 bash 工具执行 ls /sdcard 和 uname -a，把真实输出贴给我。"}]}}""")
+                    send("""{"jsonrpc":"2.0","id":2,"method":"session/prompt","params":{"sessionId":"probe-1","contentBlocks":[{"type":"text","text":"用 phone 这个 MCP 服务器里的工具做三件事：1) 读设备信息 2) 列出手机上的应用 3) 跑一条命令看看当前工作目录。把每一步拿到的真实结果贴给我，最后用一句话总结这台手机的情况。"}]}}""")
                 }
                 if (line.contains("\"id\":2")) { say("== 已投递 prompt ==") }
             }
@@ -435,7 +614,19 @@ class ProbeActivity : Activity() {
             """"dsh":{"profile":{"bundles":["@deepseek-ai/dsh-base","@deepseek-ai/dsh-sdk-app"]}}}"""
         )
         File(prof, "cordis.yml").writeText("[]\n")
-        File(prof, "cordis.patch.yml").writeText("[]\n")
+        // 把 DSHA 自带的 mcp-client 插件插进来，连我们起的手机工具服务器
+        File(prof, "cordis.patch.yml").writeText(
+            """
+            - insert:
+                - id: phone-tools
+                  name: '@deepseek-ai/dsh-mcp-client'
+                  config:
+                    transport: streamable-http
+                    serverName: phone
+                    url: http://127.0.0.1:$mcpPort/mcp
+                    toolCallTimeoutMs: 30000
+            """.trimIndent() + "\n"
+        )
         // 让模块解析能看到我们的包目录
         val nm = File(prof, "node_modules")
         nm.mkdirs()
@@ -514,6 +705,7 @@ class ProbeActivity : Activity() {
         runNodeExe()
         netProbe()
         shellProbe()
+        startPhoneTools()
 
         btn.setOnClickListener {
             val k = keyIn.text.toString().trim()
