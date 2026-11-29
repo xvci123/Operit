@@ -162,7 +162,7 @@ class ProbeActivity : Activity() {
             ensureProfile()
             diagShim(root)
             say("== 启动 DSHA 会话（profile=hermes）==")
-            val pb = ProcessBuilder(exe.absolutePath, bin.absolutePath, "--profile", "hermes")
+            val pb = ProcessBuilder(exe.absolutePath, "--expose-internals", bin.absolutePath, "--profile", "hermes")
             pb.directory(root)
             val env = pb.environment()
             env["LD_LIBRARY_PATH"] = libDir.absolutePath + ":" + applicationInfo.nativeLibraryDir

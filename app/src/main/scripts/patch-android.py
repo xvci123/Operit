@@ -46,6 +46,8 @@ function normalize(id) {
 function isAllowedInternalId(moduleId) {
   const id = normalize(moduleId);
   if (typeof id !== 'string' || id.length === 0) return false;
+  // Node 内部模块（internal/...）在 --expose-internals 下可直接 require
+  if (id.startsWith('internal/')) return true;
   return BUILTINS.has(id);
 }
 function requireBuiltin(moduleId) {
