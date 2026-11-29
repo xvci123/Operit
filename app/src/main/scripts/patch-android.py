@@ -150,7 +150,37 @@ def patch_session_hardlink(stage: str) -> None:
     print("### HERMES: 会话落盘补丁已打（%d 处）" % changed)
 
 
+def patch_android_shell(stage: str) -> None:
+    """把写死的 "bash" 换成可配置的 shell（安卓上用 /system/bin/sh）。
+
+    安卓 10+ 不允许执行 App 私有目录里的文件（execve EACCES），
+    所以"给私有目录放个 bash 入口"这条路走不通，只能直接指到系统里的 sh。
+    """
+    targets = [
+        "dsh/node_modules/@deepseek-ai/dsh-bash-local/lib/index.js",
+        "dsh/node_modules/@deepseek-ai/dsh-bash-sandbox/lib/index.js",
+    ]
+    done = 0
+    for rel in targets:
+        p = os.path.join(stage, rel)
+        if not os.path.exists(p):
+            print("### HERMES: 没有 %s（跳过）" % rel)
+            continue
+        s = open(p, encoding="utf-8").read()
+        if "DSH_SHELL" in s:
+            print("### HERMES: %s 已打过 shell 补丁" % rel)
+            continue
+        old = '\t\t\t"bash",\n'
+        new = '\t\t\t(process.env.DSH_SHELL || "bash"),\n'
+        if old in s:
+            s = s.replace(old, new, 1)
+            open(p, "w", encoding="utf-8").write(s)
+            done += 1
+    print("### HERMES: 安卓 shell 补丁已打（%d 处，命令走 DSH_SHELL）" % done)
+
+
 if __name__ == "__main__":
     patch_flock(sys.argv[1])
     patch_require_builtin(sys.argv[1])
     patch_session_hardlink(sys.argv[1])
+    patch_android_shell(sys.argv[1])

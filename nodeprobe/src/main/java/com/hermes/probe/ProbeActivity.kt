@@ -634,15 +634,11 @@ class ProbeActivity : Activity() {
             env["SSL_CERT_FILE"] = ca.absolutePath
             env["NODE_EXTRA_CA_CERTS"] = ca.absolutePath
         }
-        // DSHA 的 bash 工具写死了 argv ["bash","-c",...]，安卓没有这个命令名。
-        // 补一个同名入口指向手机自带的 sh，命令本身仍全部用 /system/bin 里那套。
-        val binDir = File(filesDir, "termux/bin").apply { mkdirs() }
-        val bash = File(binDir, "bash")
-        if (!bash.exists()) {
-            bash.writeText("#!/system/bin/sh\nexec /system/bin/sh \"\$@\"\n")
-            bash.setExecutable(true)
-        }
-        env["PATH"] = binDir.absolutePath + ":/system/bin:/system/xbin"
+        // DSHA 的 bash 工具写死了 argv ["bash","-c",...]。
+        // 安卓 10+ 不允许执行 App 私有目录里的文件（execve EACCES），
+        // 所以不能"放个 bash 入口"，只能在打包时把它改成读 DSH_SHELL。
+        env["DSH_SHELL"] = "/system/bin/sh"
+        env["PATH"] = "/system/bin:/system/xbin"
         // Termux 版 node 把临时目录编译成了 com.termux 的路径（不存在），
         // 不指过来的话 DSHA 的 spill / 临时文件都会 ENOENT
         val tmpDir = File(filesDir, "tmp").apply { mkdirs() }
@@ -660,9 +656,9 @@ class ProbeActivity : Activity() {
             val js = File(filesDir, "shellprobe.js")
             js.writeText(
                 "const cp = require('node:child_process');\n" +
-                "function run(cmd){ try { return 'ok >> ' + cp.execFileSync('bash',['-c',cmd],{encoding:'utf8',timeout:15000}).trim().split('\\n').join(' | '); } catch(e){ return 'fail >> ' + (e.message||e); } }\n" +
+                "function run(cmd){ try { return 'ok >> ' + cp.execFileSync('/system/bin/sh',['-c',cmd],{encoding:'utf8',timeout:15000}).trim().split('\\n').join(' | '); } catch(e){ return 'fail >> ' + (e.message||e); } }\n" +
                 "console.log('PATH=' + process.env.PATH);\n" +
-                "console.log('bash -c echo: ' + run('echo hi; uname -m'));\n" +
+                "console.log('sh -c echo: ' + run('echo hi; uname -m'));\n" +
                 "console.log('ls /sdcard: ' + run('ls /sdcard | head -4'));\n"
             )
             val pb = ProcessBuilder(exe.absolutePath, js.absolutePath)
@@ -726,6 +722,7 @@ class ProbeActivity : Activity() {
             val reader = proc.inputStream.bufferedReader()
 
             fun send(line: String) { writer.write(line + "\n"); writer.flush() }
+            val sid = "probe-" + System.currentTimeMillis()
             send("""{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"provider":"deepseek-official","model":"$model","cwd":"${work.absolutePath}"}}""")
 
             val deadline = System.currentTimeMillis() + 60000
@@ -783,7 +780,7 @@ class ProbeActivity : Activity() {
                 if (!gotInit && line.contains("\"id\":1")) {
                     gotInit = true
                     say("== 握手成功，发一句话 ==")
-                    send("""{"jsonrpc":"2.0","id":2,"method":"session/prompt","params":{"sessionId":"probe-1","contentBlocks":[{"type":"text","text":"用 phone 服务器上的工具做一次真实操作：1) 先 read_screen 看当前屏幕 2) 用 launch_app 打开 com.android.settings 3) 再 read_screen 一次，看是不是真的到了设置界面 4) 用 press_back 返回 5) 最后一次 read_screen 确认回来了。把每步的真实结果贴给我。"}]}}""")
+                    send("""{"jsonrpc":"2.0","id":2,"method":"session/prompt","params":{"sessionId":"$sid","contentBlocks":[{"type":"text","text":"用 phone 服务器上的工具做一次真实操作：1) 先 read_screen 看当前屏幕 2) 用 launch_app 打开 com.android.settings 3) 再 read_screen 一次，看是不是真的到了设置界面 4) 用 press_back 返回 5) 最后一次 read_screen 确认回来了。把每步的真实结果贴给我。"}]}}""")
                 }
                 if (line.contains("\"id\":2")) { say("== 已投递 prompt ==") }
             }
