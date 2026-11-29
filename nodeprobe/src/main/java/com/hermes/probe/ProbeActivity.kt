@@ -40,17 +40,84 @@ class ProbeActivity : Activity() {
     }
 
 
-    /** 把 assets 里的依赖库复制到私有目录，返回该目录。 */
+    /**
+     * 密钥来源（按顺序找）：
+     *   1. 手机上下载目录里的 hermes-key.txt —— 换密钥不用重新编译装包
+     *   2. 环境变量 HERMES_KEY
+     *   3. 占位符（能验证协议，但模型会拒绝）
+     */
+    private fun apiKey(): String {
+        try {
+            val f = File(
+                Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS),
+                "919191978/hermes-key.txt"
+            )
+            if (f.exists()) {
+                val k = f.readText().trim().lines().firstOrNull().orEmpty().trim()
+                if (k.isNotEmpty()) {
+                    say("密钥：取自 hermes-key.txt（${k.length} 位）")
+                    return k
+                }
+            }
+        } catch (_: Throwable) {
+        }
+        val env = System.getenv("HERMES_KEY")
+        if (!env.isNullOrBlank()) {
+            say("密钥：取自环境变量")
+            return env
+        }
+        say("密钥：占位符（只验协议，模型会拒绝）")
+        return "sk-placeholder"
+    }
+
+    /** 把 assets 里的依赖库复制到私有目录，返回该目录。
+     *
+     * 安装包本身塞不进软链接，所以包里只存每个库的唯一真实文件，
+     * 其余的“名字”（libz.so.1 这类）写在 links.txt 里，这里现建软链接。
+     * 这样同一个 33MB 的 ICU 数据只占一份，不再一个名字存一份。
+     */
     private fun prepareLibs(): File {
         val dst = File(filesDir, "termux/lib").apply { mkdirs() }
-        val names = assets.list("termux/lib").orEmpty()
-        say("依赖库 ${names.size} 个")
+        val names = assets.list("termux/lib").orEmpty().filter { it != "links.txt" }
+        var copied = 0
         names.forEach { n ->
             val out = File(dst, n)
             if (!out.exists() || out.length() == 0L) {
                 assets.open("termux/lib/$n").use { i -> out.outputStream().use { o -> i.copyTo(o) } }
+                copied++
             }
         }
+        var links = 0
+        var linkFail = 0
+        try {
+            val man = File(dst, "links.txt")
+            if (!man.exists()) {
+                assets.open("termux/lib/links.txt").use { i -> man.outputStream().use { o -> i.copyTo(o) } }
+            }
+            man.forEachLine { line ->
+                val p = line.split('\t')
+                if (p.size == 2) {
+                    val link = File(dst, p[0])
+                    val target = File(dst, p[1])
+                    if (target.exists() && !link.exists()) {
+                        try {
+                            java.nio.file.Files.createSymbolicLink(link.toPath(), target.toPath())
+                            links++
+                        } catch (t: Throwable) {
+                            // 建不了软链接就退回复制（只为不卡住流程）
+                            try {
+                                target.copyTo(link, overwrite = true)
+                                linkFail++
+                            } catch (_: Throwable) {
+                            }
+                        }
+                    }
+                }
+            }
+        } catch (t: Throwable) {
+            say("软链接失败：" + t.message)
+        }
+        say("依赖库 ${names.size} 个（新解 ${copied}，软链接 ${links}，退回拷贝 ${linkFail}）")
         return dst
     }
 
@@ -168,7 +235,7 @@ class ProbeActivity : Activity() {
             env["LD_LIBRARY_PATH"] = libDir.absolutePath + ":" + applicationInfo.nativeLibraryDir
             env["HOME"] = filesDir.absolutePath
             env["DSH_HOME"] = home.absolutePath
-            env["DEEPSEEK_API_KEY"] = System.getenv("HERMES_KEY") ?: "sk-placeholder"
+            env["DEEPSEEK_API_KEY"] = apiKey()
             pb.redirectErrorStream(true)
             val proc = pb.start()
             val writer = proc.outputStream.bufferedWriter()
@@ -268,31 +335,8 @@ class ProbeActivity : Activity() {
         setContentView(ScrollView(this).apply { addView(layout) })
         say("== probe 启动 ==")
         runNodeExe()
+        // 老的“在进程内加载 node.so”那套已经废弃（安卓上跑不通，且要多带 49MB 库），
+        // 现在只用外部进程方式跑 node，这里不再尝试。
         Thread { runDsh(listOf("--version")); runDshSession() }.start()
-
-        Thread({
-            try {
-                say("加载 c++_shared ...")
-                System.loadLibrary("c++_shared")
-                say("加载 emutls ...")
-                runCatching { System.loadLibrary("hermes_emutls") }
-                say("加载 node ...")
-                System.loadLibrary("node")
-                say("加载自己的入口 ...")
-                System.loadLibrary("hermes_node_jni")
-                say("四个库都加载成功")
-
-                val workDir = File(filesDir, "node").apply { mkdirs() }
-                val bootstrap = File(workDir, "bootstrap.js")
-                bootstrap.writeText("console.log('### HERMES-NODE alive ' + process.version);\n")
-                say("脚本：" + bootstrap.absolutePath)
-                say("调用 node::Start（会一直跑，直到退出）...")
-                val code = com.hermes.node.NodeLauncher.startNative(bootstrap.absolutePath)
-                say("startNative 返回：" + code)
-            } catch (e: Throwable) {
-                say("异常：" + e.javaClass.name + " / " + e.message)
-                e.stackTrace.take(5).forEach { say("   " + it.toString()) }
-            }
-        }, "probe").start()
     }
 }

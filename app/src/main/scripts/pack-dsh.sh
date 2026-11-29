@@ -76,6 +76,12 @@ echo "### HERMES: require-builtin JS 替身已放入"
 
 python3 "$(dirname "$0")/patch-android.py" "$STAGE"
 
+# --- 瘦身：删掉源码映射/类型声明/其它平台二进制（不影响任何运行时代码）---
+echo "### HERMES: 瘦身前 stage 大小 $(du -sh "$STAGE/dsh" | cut -f1)"
+python3 "$(dirname "$0")/prune-dsh.py" "$STAGE/dsh"
+echo "### HERMES: 瘦身后 stage 大小 $(du -sh "$STAGE/dsh" | cut -f1)"
+
 cd "$STAGE"
+rm -f "$OUT"
 zip -rq9 "$OUT" dsh
 echo "### HERMES: dsh-core.zip = $(du -h "$OUT" | cut -f1) （stage $(du -sh dsh | cut -f1)）"
