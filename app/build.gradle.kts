@@ -980,13 +980,25 @@ val hermesFetchNodeExe by tasks.registering {
     description = "下载 Termux 的 Android 原生 Node(26) 与依赖库"
     doLast {
         val script = File(projectDir, "src/main/scripts/fetch-termux-node.sh")
-        project.exec {
-            commandLine(
-                "bash", script.absolutePath,
-                File(projectDir, "src/main/jniLibs/arm64-v8a").absolutePath,
-                File(projectDir, "src/main/assets/termux").absolutePath
-            )
+        // Runner 上的镜像经常抽风（实测 curl 超时 28 让整轮构建白等十分钟），
+        // 所以整个脚本再兜三层重试；真不行就红，不留半成品。
+        var attempt = 0
+        var ok = false
+        while (attempt < 3 && !ok) {
+            attempt++
+            if (attempt > 1) println("### HERMES: 第 $attempt 次重试抓取 Node（上次失败）")
+            val result = project.exec {
+                isIgnoreExitValue = true
+                commandLine(
+                    "bash", script.absolutePath,
+                    File(projectDir, "src/main/jniLibs/arm64-v8a").absolutePath,
+                    File(projectDir, "src/main/assets/termux").absolutePath
+                )
+            }
+            ok = result.exitValue == 0
+            if (!ok) Thread.sleep(5000)
         }
+        if (!ok) throw GradleException("抓取 Termux Node 失败（已重试 3 次）")
     }
 }
 

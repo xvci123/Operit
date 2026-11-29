@@ -38,16 +38,31 @@ pick() {  # pick <pool-subdir> <pkg-prefix> -> 输出 "文件名|镜像前缀"
 }
 
 fetch() { # fetch <pool-subdir> <pkg-prefix>
-  local sub="$1" pre="$2" hit name base
+  # 每个包：三个镜像 × 各 3 次，任一次成功就停。
+  # 全都失败时只警告不退出——真缺库最后会被 verify-elf-libs.py 抓住，
+  # 但网络抽风不该让整轮构建白等十分钟。
+  local sub="$1" pre="$2" hit name base try ok=0
   if ! hit=$(pick "$sub" "$pre"); then
     echo "### HERMES: WARN 取不到 $pre 的包名（三个镜像都没响应）"
     return 0
   fi
   name="${hit%%|*}"
-  base="${hit##*|}"
-  echo "### HERMES: fetch $name  ($base)"
-  curl -sL --max-time 120 --retry 3 -o "$WORK/$name" "$base/$sub/$name"
-  dpkg-deb -x "$WORK/$name" "$WORK/x"
+  for base in "${MIRRORS[@]}"; do
+    for try in 1 2 3; do
+      echo "### HERMES: fetch $name ($(echo "$base" | sed 's#.*//\([^/]*\).*#\1#')) 第 $try 次"
+      if curl -sL --max-time 300 --retry 2 --retry-delay 2 -o "$WORK/$name" "$base/$sub/$name" \
+         && [ -s "$WORK/$name" ] && dpkg-deb -x "$WORK/$name" "$WORK/x" 2>/dev/null; then
+        ok=1
+        break 2
+      fi
+      sleep 3
+    done
+  done
+  if [ "$ok" != 1 ]; then
+    echo "### HERMES: WARN $name 始终没下下来，跳过"
+    rm -f "$WORK/$name"
+  fi
+  return 0
 }
 
 fetch n/nodejs nodejs
