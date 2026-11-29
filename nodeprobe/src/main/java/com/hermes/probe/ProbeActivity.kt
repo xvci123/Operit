@@ -286,7 +286,7 @@ class ProbeActivity : Activity() {
     }
 
     /** 启动 DSHA 的 sdk-minimal 配置，走 JSON-RPC 握手并问一句。 */
-    private fun runDshSession(key: String) {
+    private fun runDshSession(key: String, model: String) {
         try {
             val libDir = prepareLibs()
             val exe = File(applicationInfo.nativeLibraryDir, "libnodebin.so")
@@ -310,7 +310,7 @@ class ProbeActivity : Activity() {
             val reader = proc.inputStream.bufferedReader()
 
             fun send(line: String) { writer.write(line + "\n"); writer.flush() }
-            send("""{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"provider":"deepseek-official","model":"deepseek-v4","cwd":"${work.absolutePath}"}}""")
+            send("""{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"provider":"deepseek-official","model":"$model","cwd":"${work.absolutePath}"}}""")
 
             val deadline = System.currentTimeMillis() + 60000
             var sawAny = false
@@ -444,6 +444,16 @@ class ProbeActivity : Activity() {
         keyIn.setSingleLine()
         root.addView(keyIn)
 
+        // 模型名也做成可改：DeepSeek 那边改名字不用重编译
+        val modelIn = android.widget.EditText(this)
+        modelIn.setText("deepseek-v4-pro")
+        modelIn.setHint("模型名（deepseek-v4-pro / deepseek-flash）")
+        modelIn.setTextColor(Color.parseColor("#E8EAED"))
+        modelIn.setHintTextColor(Color.parseColor("#8A8F98"))
+        modelIn.textSize = 13f
+        modelIn.setSingleLine()
+        root.addView(modelIn)
+
         val btn = android.widget.Button(this)
         btn.text = "用这个密钥问一句"
         root.addView(btn)
@@ -467,9 +477,11 @@ class ProbeActivity : Activity() {
                 say("密钥看着不对（一般以 sk- 开头），但你也可以直接点，让它自己报错")
             }
             typedKey = k
+            val m = modelIn.text.toString().trim().ifEmpty { "deepseek-v4-pro" }
+            say("模型：" + m)
             btn.isEnabled = false
             Thread {
-                runDshSession(k)
+                runDshSession(k, m)
                 runOnUiThread { btn.isEnabled = true }
             }.start()
         }
@@ -479,7 +491,7 @@ class ProbeActivity : Activity() {
             runDsh(listOf("--version"))
             val k = apiKey()
             if (k.startsWith("sk-") && k != "sk-placeholder") {
-                runDshSession(k)
+                runDshSession(k, "deepseek-v4-pro")
             } else {
                 say("（没有可用密钥：在上面输入框粘贴密钥，再点按钮）")
             }
