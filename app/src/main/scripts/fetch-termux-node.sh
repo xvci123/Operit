@@ -2,27 +2,51 @@
 # 取 Termux 的 Android 原生 Node（aarch64）及其依赖库
 # 用法: fetch-termux-node.sh <jniLibs输出目录> <assets输出目录>
 #
-# 体积纪律（重要）：安卓安装包里放不了软链接，而 Termux 的库大量是
-# libicudata.so -> .so.79 -> .so.79.1 这种链式快捷方式。以前用 cp -L
-# 每个名字都拷一份真实内容，同一个 33MB 的 ICU 数据被塞了三遍。
-# 现在只拷真实文件一份，其余名字写进 links.txt，第一次启动时再建软链接。
-set -e
+# 两条纪律：
+# 1) 体积：安卓安装包里放不了软链接，Termux 的库大量是
+#    libicudata.so -> .so.79 -> .so.79.1 这种链式快捷方式。
+#    只存唯一真实文件，其余名字写进 links.txt，启动时现建软链接。
+# 2) 不许静默失败：镜像站抽风是常态（实测目录页 30 秒超时会取不到包名），
+#    所以有重试、有备用镜像、有仓库内预置副本，最后还有 ELF 依赖硬校验——
+#    缺库就让构建失败，而不是让用户装一个开不了机的包。
+set -euo pipefail
+
 JNI_DST="$1"; ASSETS_DST="$2"
-BASE="https://mirrors.tuna.tsinghua.edu.cn/termux/apt/termux-main/pool/main"
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+MIRRORS=(
+  "https://mirrors.tuna.tsinghua.edu.cn/termux/apt/termux-main/pool/main"
+  "https://packages.termux.dev/apt/termux-main/pool/main"
+  "https://mirrors.ustc.edu.cn/termux/apt/termux-main/pool/main"
+)
 WORK="$(mktemp -d)"
 mkdir -p "$JNI_DST" "$ASSETS_DST/lib"
 
-pick() {  # pick <pool-subdir> <pkg-prefix>
-  local url="$BASE/$1/"
-  curl -sL --max-time 30 "$url" | grep -oE "${2}[^\"/]*_aarch64\\.deb" | sort -u | tail -1
+pick() {  # pick <pool-subdir> <pkg-prefix> -> 输出 "文件名|镜像前缀"
+  local sub="$1" pre="$2" base name try
+  for base in "${MIRRORS[@]}"; do
+    for try in 1 2 3; do
+      name=$(curl -sL --max-time 25 --retry 2 "$base/$sub/" 2>/dev/null \
+             | grep -oE "${pre}[^\"/]*_aarch64\\.deb" | sort -u | tail -1 || true)
+      if [ -n "$name" ]; then
+        echo "$name|$base"
+        return 0
+      fi
+      sleep 2
+    done
+  done
+  return 1
 }
 
 fetch() { # fetch <pool-subdir> <pkg-prefix>
-  local sub="$1" pre="$2" name
-  name=$(pick "$sub" "$pre")
-  if [ -z "$name" ]; then echo "### HERMES: WARN no package for $pre"; return 0; fi
-  echo "### HERMES: fetch $name"
-  curl -sL -o "$WORK/$name" "$BASE/$sub/$name"
+  local sub="$1" pre="$2" hit name base
+  if ! hit=$(pick "$sub" "$pre"); then
+    echo "### HERMES: WARN 取不到 $pre 的包名（三个镜像都没响应）"
+    return 0
+  fi
+  name="${hit%%|*}"
+  base="${hit##*|}"
+  echo "### HERMES: fetch $name  ($base)"
+  curl -sL --max-time 120 --retry 3 -o "$WORK/$name" "$base/$sub/$name"
   dpkg-deb -x "$WORK/$name" "$WORK/x"
 }
 
@@ -30,16 +54,14 @@ fetch n/nodejs nodejs
 fetch z/zlib zlib
 fetch c/c-ares c-ares
 fetch libs/libsqlite libsqlite
-
 fetch libf/libffi libffi
 fetch o/openssl openssl
 fetch libi/libicu libicu
 fetch libc/libc++ libc++
-fetch l/libandroid-support libandroid-support
 
 
 NODE="$(find "$WORK/x" -path '*bin/node' -type f | head -1)"
-if [ -z "$NODE" ]; then echo "### HERMES: ERROR node binary not found"; exit 1; fi
+if [ -z "$NODE" ]; then echo "### HERMES: ERROR 没取到 node 可执行文件"; exit 1; fi
 cp "$NODE" "$JNI_DST/libnodebin.so"
 chmod +x "$JNI_DST/libnodebin.so"
 echo "### HERMES: node $(stat -c%s "$JNI_DST/libnodebin.so") bytes"
@@ -51,7 +73,7 @@ MAN="$ASSETS_DST/lib/links.txt"
 RAW="$WORK/links.raw"
 : > "$RAW"
 
-# 注意这里故意不加 -L：要看到“名字”（软链接自己的路径），再 readlink -f 找真身
+# 故意不加 -L：要看到“名字”（软链接自己的路径），再 readlink -f 找真身
 find "$WORK/x" -path '*usr/lib*' 2>/dev/null | while read -r f; do
   [ -e "$f" ] || continue
   real=$(readlink -f "$f" 2>/dev/null) || continue
@@ -59,7 +81,7 @@ find "$WORK/x" -path '*usr/lib*' 2>/dev/null | while read -r f; do
   name=$(basename "$f")
   base=$(basename "$real")
   case "$base" in
-    *.cmake|Makefile.inc|*.pc|*.la) continue ;;   # 构建用的杂项，不进包
+    *.cmake|Makefile.inc|*.pc|*.la|pkgIndex.tcl|pkgdata.inc) continue ;;
   esac
   if [ ! -f "$ASSETS_DST/lib/$base" ]; then
     cp -L "$real" "$ASSETS_DST/lib/$base"
@@ -69,16 +91,26 @@ find "$WORK/x" -path '*usr/lib*' 2>/dev/null | while read -r f; do
   fi
 done
 
-# 兜底：包里只给了带版本号的文件（如 libz.so.1.4）而没有快捷方式时，
-# 按“运行时真正会去要的名字”补一条映射，绝不复制第二份内容。
-for need in libz.so.1 libcares.so libsqlite3.so libffi.so libssl.so.3 libcrypto.so.3; do
+# 兜底：包里只给了带版本号的文件而没有快捷方式时，按“运行时真正会要的名字”补映射
+for need in libz.so.1 libcares.so libsqlite3.so libffi.so libssl.so.3 libcrypto.so.3 libc++_shared.so; do
   if [ ! -f "$ASSETS_DST/lib/$need" ]; then
-    cand=$(ls "$ASSETS_DST/lib" 2>/dev/null | grep -E "^${need}(\.|$)" | head -1)
+    cand=$(ls "$ASSETS_DST/lib" 2>/dev/null | grep -E "^${need}(\.|$)" | head -1 || true)
     if [ -n "$cand" ] && [ "$cand" != "$need" ]; then
       printf '%s\t%s\n' "$need" "$cand" >> "$RAW"
     fi
   fi
 done
+
+# libc++ 拉不到时用仓库内预置副本（必须是 Termux 那份，NDK 的 ABI 不是一回事）
+if [ ! -f "$ASSETS_DST/lib/libc++_shared.so" ]; then
+  if [ -f "$SCRIPT_DIR/prebuilt/libc++_shared.so" ]; then
+    cp "$SCRIPT_DIR/prebuilt/libc++_shared.so" "$ASSETS_DST/lib/libc++_shared.so"
+    echo "### HERMES: WARN libc++ 没拉下来，改用仓库内预置副本"
+  else
+    echo "### HERMES: ERROR 既没拉到 libc++ 也没有预置副本"
+    exit 1
+  fi
+fi
 
 sort -u "$RAW" > "$MAN"
 rm -f "$RAW"
@@ -87,4 +119,10 @@ echo "### HERMES: 库文件 $(ls "$ASSETS_DST/lib" | grep -v '^links.txt$' | wc 
 echo "### HERMES: links.txt 内容："
 cat "$MAN"
 echo "### HERMES: 库总共 $(du -sh "$ASSETS_DST/lib" | cut -f1)"
+
+# --- 硬校验：node 需要的每个库都得能找到，否则直接失败 ---
+if ! python3 "$SCRIPT_DIR/verify-elf-libs.py" "$JNI_DST/libnodebin.so" "$ASSETS_DST/lib"; then
+  echo "### HERMES: ERROR 依赖库不全，构建中止"
+  exit 1
+fi
 echo "### HERMES: termux node ready"
