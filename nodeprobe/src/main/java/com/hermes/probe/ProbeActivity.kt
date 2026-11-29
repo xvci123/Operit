@@ -160,6 +160,7 @@ class ProbeActivity : Activity() {
             val work = File(filesDir, "workspace").apply { mkdirs() }
             val home = File(filesDir, "dsh-home").apply { mkdirs() }
             ensureProfile()
+            diagShim(root)
             say("== 启动 DSHA 会话（profile=hermes）==")
             val pb = ProcessBuilder(exe.absolutePath, bin.absolutePath, "--profile", "hermes")
             pb.directory(root)
@@ -218,6 +219,35 @@ class ProbeActivity : Activity() {
         val nm = File(prof, "node_modules")
         nm.mkdirs()
         return prof
+    }
+
+
+    /** 诊断：设备上那份替身文件到底是什么内容、加载后返回什么。 */
+    private fun diagShim(root: File) {
+        val shim = File(root, "dsh/node_modules/node-addon-require-builtin-android-arm64/index.js")
+        say("替身存在=" + shim.exists() + " 大小=" + shim.length())
+        if (shim.exists()) {
+            val tailLines = shim.readLines().filter { it.isNotBlank() }.takeLast(6)
+            tailLines.forEach { say("  文件|" + it.take(80)) }
+        }
+        try {
+            val libDir = prepareLibs()
+            val exe = File(applicationInfo.nativeLibraryDir, "libnodebin.so")
+            val js = "const p='" + shim.absolutePath + "';" +
+                     "try{const m=require(p);" +
+                     "console.log('KEYS='+Object.keys(m).join(','));" +
+                     "console.log('INFO='+JSON.stringify((m.getNativeBindingInfo||m.getBindingInfo||function(){return 'none'})()));" +
+                     "}catch(e){console.log('ERR='+e.message)}"
+            val pb = ProcessBuilder(exe.absolutePath, "-e", js)
+            pb.environment()["LD_LIBRARY_PATH"] = libDir.absolutePath + ":" + applicationInfo.nativeLibraryDir
+            pb.redirectErrorStream(true)
+            val proc = pb.start()
+            val out = proc.inputStream.bufferedReader().readText().trim()
+            proc.waitFor()
+            out.split("\n").take(8).forEach { say("  运行|" + it.take(90)) }
+        } catch (e: Throwable) {
+            say("诊断异常：" + e.message)
+        }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
