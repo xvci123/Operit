@@ -24,6 +24,9 @@ class ProbeActivity : Activity() {
         @Volatile var keepAlive: Any? = null
     }
 
+    /** 只在本次运行内存里存在的密钥（从输入框来），不落盘、不进安装包。 */
+    private var typedKey: String = ""
+
     private fun say(line: String) {
         Log.i("PROBE", line)
         val ts = SimpleDateFormat("HH:mm:ss", Locale.US).format(Date())
@@ -47,23 +50,43 @@ class ProbeActivity : Activity() {
      *   3. 占位符（能验证协议，但模型会拒绝）
      */
     private fun apiKey(): String {
+        if (typedKey.isNotEmpty()) {
+            say("密钥：输入框（${typedKey.length} 位）")
+            return typedKey
+        }
+        val cands = ArrayList<File>()
         try {
-            val f = File(
-                Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS),
-                "919191978/hermes-key.txt"
+            cands.add(
+                File(
+                    File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), "919191978"),
+                    "hermes-key.txt"
+                )
             )
-            if (f.exists()) {
+        } catch (_: Throwable) {
+        }
+        try {
+            getExternalFilesDir(null)?.let { cands.add(File(it, "hermes-key.txt")) }
+        } catch (_: Throwable) {
+        }
+        cands.add(File(filesDir, "hermes-key.txt"))
+        for (f in cands) {
+            try {
+                if (!f.exists()) {
+                    say("密钥文件：没有 " + f.absolutePath)
+                    continue
+                }
                 val k = f.readText().trim().lines().firstOrNull().orEmpty().trim()
                 if (k.isNotEmpty()) {
-                    say("密钥：取自 hermes-key.txt（${k.length} 位）")
+                    say("密钥：读到了 " + f.absolutePath)
                     return k
                 }
+            } catch (t: Throwable) {
+                say("密钥文件：读不了 " + f.absolutePath + "（" + t.javaClass.simpleName + "）")
             }
-        } catch (_: Throwable) {
         }
         val env = System.getenv("HERMES_KEY")
         if (!env.isNullOrBlank()) {
-            say("密钥：取自环境变量")
+            say("密钥：环境变量")
             return env
         }
         say("密钥：占位符（只验协议，模型会拒绝）")
@@ -218,7 +241,7 @@ class ProbeActivity : Activity() {
 
 
     /** 启动 DSHA 的 sdk-minimal 配置，走 JSON-RPC 握手并问一句。 */
-    private fun runDshSession() {
+    private fun runDshSession(key: String) {
         try {
             val libDir = prepareLibs()
             val exe = File(applicationInfo.nativeLibraryDir, "libnodebin.so")
@@ -235,7 +258,7 @@ class ProbeActivity : Activity() {
             env["LD_LIBRARY_PATH"] = libDir.absolutePath + ":" + applicationInfo.nativeLibraryDir
             env["HOME"] = filesDir.absolutePath
             env["DSH_HOME"] = home.absolutePath
-            env["DEEPSEEK_API_KEY"] = apiKey()
+            env["DEEPSEEK_API_KEY"] = key
             pb.redirectErrorStream(true)
             val proc = pb.start()
             val writer = proc.outputStream.bufferedWriter()
@@ -244,9 +267,43 @@ class ProbeActivity : Activity() {
             fun send(line: String) { writer.write(line + "\n"); writer.flush() }
             send("""{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"provider":"deepseek-official","model":"deepseek-v4","cwd":"${work.absolutePath}"}}""")
 
-            val deadline = System.currentTimeMillis() + 45000
+            val deadline = System.currentTimeMillis() + 60000
             var sawAny = false
             var gotInit = false
+            var reply = StringBuilder()
+            var lastError = ""
+
+            // 从事件 JSON 里粗略抠出 "text":"..." 片段（够看清楚回复就行）
+            fun grabText(line: String, into: StringBuilder) {
+                var i = line.indexOf("\"text\":\"")
+                while (i >= 0) {
+                    var j = i + 8
+                    val sb = StringBuilder()
+                    while (j < line.length) {
+                        val c = line[j]
+                        if (c == '\\') {
+                            val n = line.getOrNull(j + 1)
+                            when (n) {
+                                'n' -> { sb.append('\n'); j += 2; continue }
+                                't' -> { sb.append(' '); j += 2; continue }
+                                'u' -> {
+                                    val hex = line.substring(j + 2, minOf(j + 6, line.length))
+                                    runCatching { sb.append(hex.toInt(16).toChar()) }
+                                    j += 6
+                                    continue
+                                }
+                                '"', '\\', '/' -> { sb.append(n.toString()); j += 2; continue }
+                                else -> { j += 2; continue }
+                            }
+                        }
+                        if (c == '"') break
+                        sb.append(c)
+                        j++
+                    }
+                    into.append(sb)
+                    i = line.indexOf("\"text\":\"", j)
+                }
+            }
             while (System.currentTimeMillis() < deadline) {
                 val line = reader.readLine()
                 if (line == null) {
@@ -255,7 +312,13 @@ class ProbeActivity : Activity() {
                 }
                 sawAny = true
                 if (line.isBlank()) continue
-                say("<< " + line.take(200))
+                val isAssistant = line.contains("assistant/")
+                say("<< " + line.take(if (isAssistant) 6000 else 220))
+                if (isAssistant) grabText(line, reply)
+                if (line.contains("\"error\"") || line.contains("error:")) {
+                    val e = line.substringAfter("\"error\"", "").take(300)
+                    if (e.isNotBlank() && e != lastError) { lastError = e; say("  !! 错误：" + e) }
+                }
                 if (!gotInit && line.contains("\"id\":1")) {
                     gotInit = true
                     say("== 握手成功，发一句话 ==")
@@ -265,6 +328,9 @@ class ProbeActivity : Activity() {
             }
             if (!sawAny) say("（没有任何输出）")
             proc.destroy()
+            val text = reply.toString().trim()
+            say("== 模型答复 ==")
+            if (text.isEmpty()) say("（没收到文字。若是密钥问题，上面 !! 错误 那行会有原因）") else say(text)
             say("== 会话演示结束 ==")
         } catch (e: Throwable) {
             say("会话异常：" + e.javaClass.simpleName + " / " + e.message)
@@ -319,24 +385,58 @@ class ProbeActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val lp = LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.MATCH_PARENT,
-            LinearLayout.LayoutParams.MATCH_PARENT
-        )
-        val layout = LinearLayout(this)
-        layout.orientation = LinearLayout.VERTICAL
-        layout.setBackgroundColor(Color.parseColor("#0D0E10"))
-        layout.setPadding(28, 70, 28, 28)
+        val root = LinearLayout(this)
+        root.orientation = LinearLayout.VERTICAL
+        root.setBackgroundColor(Color.parseColor("#0D0E10"))
+        root.setPadding(28, 70, 28, 28)
+
+        // 密钥输入框：只在内存里用，不落盘、不进安装包
+        val keyIn = android.widget.EditText(this)
+        keyIn.hint = "把密钥粘这里（只本次运行使用，不写进 App）"
+        keyIn.setTextColor(Color.parseColor("#E8EAED"))
+        keyIn.setHintTextColor(Color.parseColor("#8A8F98"))
+        keyIn.textSize = 13f
+        keyIn.setSingleLine()
+        root.addView(keyIn)
+
+        val btn = android.widget.Button(this)
+        btn.text = "用这个密钥问一句"
+        root.addView(btn)
+
         out = TextView(this)
         out.setTextColor(Color.parseColor("#E8EAED"))
         out.textSize = 13f
         out.setTextIsSelectable(true)
-        layout.addView(out, lp)
-        setContentView(ScrollView(this).apply { addView(layout) })
+        val sv = ScrollView(this)
+        sv.addView(out)
+        root.addView(sv, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
+        setContentView(root)
+
         say("== probe 启动 ==")
         runNodeExe()
-        // 老的“在进程内加载 node.so”那套已经废弃（安卓上跑不通，且要多带 49MB 库），
-        // 现在只用外部进程方式跑 node，这里不再尝试。
-        Thread { runDsh(listOf("--version")); runDshSession() }.start()
+
+        btn.setOnClickListener {
+            val k = keyIn.text.toString().trim()
+            if (!k.startsWith("sk-")) {
+                say("密钥看着不对（一般以 sk- 开头），但你也可以直接点，让它自己报错")
+            }
+            typedKey = k
+            btn.isEnabled = false
+            Thread {
+                runDshSession(k)
+                runOnUiThread { btn.isEnabled = true }
+            }.start()
+        }
+
+        // 自动跑：先看版本；有密钥就顺手问一句，没有就等按钮
+        Thread {
+            runDsh(listOf("--version"))
+            val k = apiKey()
+            if (k.startsWith("sk-") && k != "sk-placeholder") {
+                runDshSession(k)
+            } else {
+                say("（没有可用密钥：在上面输入框粘贴密钥，再点按钮）")
+            }
+        }.start()
     }
 }
