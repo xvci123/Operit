@@ -253,11 +253,47 @@ class ProbeActivity : Activity() {
     /** node 子进程统一的环境：库路径 + 根证书（缺一样就连不上模型） */
     private fun applyEnv(pb: ProcessBuilder) {
         val libDir = File(filesDir, "termux/lib")
-        pb.environment()["LD_LIBRARY_PATH"] = libDir.absolutePath + ":" + applicationInfo.nativeLibraryDir
+        val env = pb.environment()
+        env["LD_LIBRARY_PATH"] = libDir.absolutePath + ":" + applicationInfo.nativeLibraryDir
         val ca = File(filesDir, "termux/cacert.pem")
         if (ca.exists()) {
-            pb.environment()["SSL_CERT_FILE"] = ca.absolutePath
-            pb.environment()["NODE_EXTRA_CA_CERTS"] = ca.absolutePath
+            env["SSL_CERT_FILE"] = ca.absolutePath
+            env["NODE_EXTRA_CA_CERTS"] = ca.absolutePath
+        }
+        // DSHA 的 bash 工具写死了 argv ["bash","-c",...]，安卓没有这个命令名。
+        // 补一个同名入口指向手机自带的 sh，命令本身仍全部用 /system/bin 里那套。
+        val binDir = File(filesDir, "termux/bin").apply { mkdirs() }
+        val bash = File(binDir, "bash")
+        if (!bash.exists()) {
+            bash.writeText("#!/system/bin/sh\nexec /system/bin/sh \"\$@\"\n")
+            bash.setExecutable(true)
+        }
+        env["PATH"] = binDir.absolutePath + ":/system/bin:/system/xbin"
+        // 没有界面就没有人点"同意"，审批放行为 never；真正的闸由我们自己的策略层管
+        env["DSH_PERMISSION_MODE"] = "danger-full-access"
+    }
+
+    /** 先自己验一遍 shell 通不通（省得模型报错还要猜是不是环境问题）。 */
+    private fun shellProbe() {
+        try {
+            val exe = File(applicationInfo.nativeLibraryDir, "libnodebin.so")
+            val js = File(filesDir, "shellprobe.js")
+            js.writeText(
+                "const { execSync } = require('node:child_process');\n" +
+                "function run(c){ try { return 'ok >> ' + execSync(c,{encoding:'utf8',timeout:15000}).trim().split('\\n').join(' | '); } catch(e){ return 'fail >> ' + (e.message||e); } }\n" +
+                "console.log('PATH=' + process.env.PATH);\n" +
+                "console.log('bash: ' + run('bash -c \"echo hi; uname -m\"'));\n" +
+                "console.log('ls /sdcard: ' + run('bash -c \"ls /sdcard | head -4\"'));\n"
+            )
+            val pb = ProcessBuilder(exe.absolutePath, js.absolutePath)
+            applyEnv(pb)
+            pb.redirectErrorStream(true)
+            val proc = pb.start()
+            val text = proc.inputStream.bufferedReader().readText().trim()
+            proc.waitFor()
+            text.lines().filter { it.isNotBlank() }.take(4).forEach { say("命令自检：" + it.take(180)) }
+        } catch (t: Throwable) {
+            say("命令自检异常：" + t.javaClass.simpleName + " / " + t.message)
         }
     }
 
@@ -367,7 +403,7 @@ class ProbeActivity : Activity() {
                 if (!gotInit && line.contains("\"id\":1")) {
                     gotInit = true
                     say("== 握手成功，发一句话 ==")
-                    send("""{"jsonrpc":"2.0","id":2,"method":"session/prompt","params":{"sessionId":"probe-1","contentBlocks":[{"type":"text","text":"用一句话自我介绍"}]}}""")
+                    send("""{"jsonrpc":"2.0","id":2,"method":"session/prompt","params":{"sessionId":"probe-1","contentBlocks":[{"type":"text","text":"先列出你现在拥有的全部工具名，然后用 bash 工具执行 ls /sdcard 和 uname -a，把真实输出贴给我。"}]}}""")
                 }
                 if (line.contains("\"id\":2")) { say("== 已投递 prompt ==") }
             }
@@ -388,8 +424,9 @@ class ProbeActivity : Activity() {
         val prof = File(File(filesDir, "dsh-home"), "profiles/hermes")
         prof.mkdirs()
         File(prof, "package.json").writeText(
+            // 与上游 sdk 预设一致：base（完整工具集）+ sdk-app（stdio JSON-RPC 外壳）
             """{"name":"dsh-profile-hermes","private":true,"dependencies":{},""" +
-            """"dsh":{"profile":{"bundles":["@deepseek-ai/dsh-sdk-minimal"]}}}"""
+            """"dsh":{"profile":{"bundles":["@deepseek-ai/dsh-base","@deepseek-ai/dsh-sdk-app"]}}}"""
         )
         File(prof, "cordis.yml").writeText("[]\n")
         File(prof, "cordis.patch.yml").writeText("[]\n")
@@ -470,6 +507,7 @@ class ProbeActivity : Activity() {
         say("== probe 启动 ==")
         runNodeExe()
         netProbe()
+        shellProbe()
 
         btn.setOnClickListener {
             val k = keyIn.text.toString().trim()
