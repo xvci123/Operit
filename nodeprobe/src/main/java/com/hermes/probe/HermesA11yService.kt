@@ -71,7 +71,7 @@ class HermesA11yService : AccessibilityService() {
             if (label.isNotEmpty()) {
                 sb.append('"').append(label.take(60)).append('"')
             } else {
-                sb.append('（无文字）')
+                sb.append("（无文字）")
             }
             sb.append(" @ ").append(r.centerX()).append(',').append(r.centerY())
             if (clickable) sb.append(" 可点")
