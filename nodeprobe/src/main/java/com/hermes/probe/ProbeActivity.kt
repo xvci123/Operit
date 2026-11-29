@@ -192,7 +192,7 @@ class ProbeActivity : Activity() {
                 if (!gotInit && line.contains("\"id\":1")) {
                     gotInit = true
                     say("== 握手成功，发一句话 ==")
-                    send("""{"jsonrpc":"2.0","id":2,"method":"session/prompt","params":{"sessionId":"probe-1","content":[{"type":"text","text":"用一句话自我介绍"}]}}""")
+                    send("""{"jsonrpc":"2.0","id":2,"method":"session/prompt","params":{"sessionId":"probe-1","contentBlocks":[{"type":"text","text":"用一句话自我介绍"}]}}""")
                 }
                 if (line.contains("\"id\":2")) { say("== 已投递 prompt ==") }
             }
