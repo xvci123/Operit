@@ -20,6 +20,9 @@ class ProbeActivity : Activity() {
     private lateinit var out: TextView
     private val lines = StringBuilder()
 
+    /** 完整原始日志（屏幕会截断，导出要走这份）。 */
+    private val rawLog = StringBuilder()
+
     companion object {
         @Volatile var keepAlive: Any? = null
     }
@@ -29,6 +32,7 @@ class ProbeActivity : Activity() {
 
     private fun say(line: String) {
         Log.i("PROBE", line)
+        if (rawLog.length < 4_000_000) rawLog.append(line).append('\n')
         val ts = SimpleDateFormat("HH:mm:ss", Locale.US).format(Date())
         runOnUiThread {
             lines.append(ts).append("  ").append(line).append('\n')
@@ -512,6 +516,114 @@ class ProbeActivity : Activity() {
     }
 
 
+
+    /** 从一条事件行里抽出有用信息（解析失败就跳过，不报错）。 */
+    private fun reportLine(line: String): String? {
+        val js = line.removePrefix("<<").trim()
+        if (!js.startsWith("{")) return null
+        return try {
+            val o = org.json.JSONObject(js)
+            val ev = o.optJSONObject("params")?.optJSONObject("event") ?: return null
+            val type = ev.optString("type")
+            val data = ev.optJSONObject("data")
+            when (type) {
+                "tool/call" -> "工具调用：" + data?.optString("name").orEmpty() +
+                    "  参数=" + data?.optString("arguments").orEmpty().take(300)
+
+                "tool/result" -> {
+                    val content = data?.optJSONObject("message")?.optJSONArray("content")
+                    val t = StringBuilder()
+                    if (content != null) for (i in 0 until content.length()) {
+                        val c = content.optJSONObject(i) ?: continue
+                        if (c.optString("type") == "text") t.append(c.optString("text")).append('\n')
+                    }
+                    "工具返回：" + t.toString().trim().take(800)
+                }
+
+                "assistant/message" -> {
+                    val content = data?.optJSONObject("message")?.optJSONArray("content")
+                    val t = StringBuilder()
+                    if (content != null) for (i in 0 until content.length()) {
+                        val c = content.optJSONObject(i) ?: continue
+                        when (c.optString("type")) {
+                            "text" -> t.append(c.optString("text"))
+                            "tool-call" -> t.append("[要调用 ").append(c.optString("name")).append("] ")
+                        }
+                    }
+                    if (t.isEmpty()) null else "模型说：" + t.toString().take(2000)
+                }
+
+                else -> null
+            }
+        } catch (t: Throwable) {
+            null
+        }
+    }
+
+    /** 生成一份精简报告：只保留排查需要的东西。 */
+    private fun buildReport(): String {
+        val sb = StringBuilder()
+        val ts = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(Date())
+        sb.append("=== Hermes 探针报告 ").append(ts).append(" ===\n")
+        rawLog.lineSequence().forEach { raw ->
+            val l = raw.trim()
+            if (l.isEmpty()) return@forEach
+            if (l.startsWith("<<")) {
+                val r = reportLine(l)
+                if (r != null) sb.append(r).append('\n')
+                return@forEach
+            }
+            val keep = l.contains("v26.13.1") || l.contains("网络自检") || l.contains("命令自检") ||
+                l.contains("MCP 已监听") || l.contains("MCP 初始化") || l.contains("MCP 调用") ||
+                l.contains("无障碍服务") || l.contains("密钥：") || l.contains("模型：") ||
+                l.contains("DSH 退出码") || l.contains("握手成功") || l.contains("模型答复") ||
+                l.contains("!! 错误") || l.contains("异常") || l.contains("failed to import") ||
+                l.contains("did not activate") || l.contains("没收到文字")
+            if (keep) sb.append(l.take(600)).append('\n')
+        }
+        sb.append("=== 报告结束 ===\n")
+        return sb.toString()
+    }
+
+    /** 一键导出：复制到剪贴板 + 存成 Download/919191978 下的 txt。 */
+    private fun exportReport() {
+        val text = buildReport()
+        // 1) 剪贴板
+        try {
+            val cm = getSystemService(CLIPBOARD_SERVICE) as android.content.ClipboardManager
+            cm.setPrimaryClip(android.content.ClipData.newPlainText("hermes-report", text))
+        } catch (t: Throwable) {
+            say("复制到剪贴板失败：" + t.javaClass.simpleName)
+        }
+        // 2) 存文件（走 MediaStore，不需要存储权限）
+        val name = "hermes-report-" + SimpleDateFormat("MMdd-HHmm", Locale.US).format(Date()) + ".txt"
+        var saved = ""
+        try {
+            val values = android.content.ContentValues().apply {
+                put(android.provider.MediaStore.Downloads.DISPLAY_NAME, name)
+                put(android.provider.MediaStore.Downloads.MIME_TYPE, "text/plain")
+                put(android.provider.MediaStore.Downloads.RELATIVE_PATH, "Download/919191978")
+            }
+            val uri = contentResolver.insert(android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+            if (uri != null) {
+                contentResolver.openOutputStream(uri)?.use { it.write(text.toByteArray(Charsets.UTF_8)) }
+                saved = "Download/919191978/$name"
+            }
+        } catch (t: Throwable) {
+            say("存文件失败：" + t.javaClass.simpleName + " / " + (t.message ?: ""))
+        }
+        val plain = File(filesDir, name)
+        try {
+            plain.writeText(text)
+        } catch (_: Throwable) {
+        }
+        say(
+            "已导出（" + text.length + " 字）：" +
+                (if (saved.isNotEmpty()) saved else "只存在 App 私有目录") +
+                "；也已复制到剪贴板"
+        )
+    }
+
     /** node 子进程统一的环境：库路径 + 根证书（缺一样就连不上模型） */
     private fun applyEnv(pb: ProcessBuilder) {
         val libDir = File(filesDir, "termux/lib")
@@ -771,9 +883,16 @@ class ProbeActivity : Activity() {
         modelIn.setSingleLine()
         root.addView(modelIn)
 
+        val btnRow = LinearLayout(this)
+        btnRow.orientation = LinearLayout.HORIZONTAL
         val btn = android.widget.Button(this)
         btn.text = "用这个密钥问一句"
-        root.addView(btn)
+        btnRow.addView(btn)
+        val exportBtn = android.widget.Button(this)
+        exportBtn.text = "导出关键日志"
+        btnRow.addView(exportBtn)
+        root.addView(btnRow)
+        exportBtn.setOnClickListener { exportReport() }
 
         out = TextView(this)
         out.setTextColor(Color.parseColor("#E8EAED"))
