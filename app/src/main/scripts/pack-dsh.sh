@@ -61,16 +61,15 @@ function isAllowedInternalId(moduleId) {
   if (typeof id !== 'string' || id.length === 0) return false;
   return BUILTINS.has(id);
 }
-function getBindingInfo() {
-  return {
-    backend: 'hermes-js-shim',
-    abi: 'napi-v9',
-    platform: process.platform,
-    arch: process.arch,
-    node: process.versions.node,
-  };
+function getNativeBindingInfo() {
+  // loader 要求：{mode, backend, abi}；backend 只能是 napi 或 nodeabi，
+  // napi 的 abi 必须是 napi-v9（见 buildAbiTag）
+  return { mode: 'hermes-js-shim', backend: 'napi', abi: 'napi-v9' };
 }
-module.exports = { requireBuiltin, isAllowedInternalId, getBindingInfo };
+function getBindingInfo() {
+  return getNativeBindingInfo();
+}
+module.exports = { requireBuiltin, isAllowedInternalId, getNativeBindingInfo, getBindingInfo };
 module.exports.default = module.exports;
 JS
 echo "### HERMES: require-builtin JS 替身已放入"
