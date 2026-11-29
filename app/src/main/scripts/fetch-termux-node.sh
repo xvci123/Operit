@@ -135,6 +135,14 @@ echo "### HERMES: links.txt 内容："
 cat "$MAN"
 echo "### HERMES: 库总共 $(du -sh "$ASSETS_DST/lib" | cut -f1)"
 
+# --- 根证书：安卓的根证书库 Node/OpenSSL 读不到，必须自备一份 ---
+if [ -f "$SCRIPT_DIR/prebuilt/cacert.pem" ]; then
+  cp "$SCRIPT_DIR/prebuilt/cacert.pem" "$ASSETS_DST/cacert.pem"
+  echo "### HERMES: CA 证书 $(grep -c 'BEGIN CERTIFICATE' "$ASSETS_DST/cacert.pem") 张"
+else
+  echo "### HERMES: WARN 没有 prebuilt/cacert.pem，HTTPS 会失败"
+fi
+
 # --- 硬校验：node 需要的每个库都得能找到，否则直接失败 ---
 if ! python3 "$SCRIPT_DIR/verify-elf-libs.py" "$JNI_DST/libnodebin.so" "$ASSETS_DST/lib"; then
   echo "### HERMES: ERROR 依赖库不全，构建中止"

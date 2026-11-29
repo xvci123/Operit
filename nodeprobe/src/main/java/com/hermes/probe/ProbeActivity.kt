@@ -141,6 +141,16 @@ class ProbeActivity : Activity() {
             say("软链接失败：" + t.message)
         }
         say("依赖库 ${names.size} 个（新解 ${copied}，软链接 ${links}，退回拷贝 ${linkFail}）")
+        // 根证书：安卓的根证书库 Node/OpenSSL 读不到，得自己放一份
+        try {
+            val ca = File(dst.parentFile, "cacert.pem")
+            if (!ca.exists() || ca.length() < 1000) {
+                assets.open("termux/cacert.pem").use { i -> ca.outputStream().use { o -> i.copyTo(o) } }
+            }
+            say("CA 证书 " + ca.length() + " 字节")
+        } catch (t: Throwable) {
+            say("CA 证书：没有（" + t.javaClass.simpleName + "），HTTPS 会失败")
+        }
         return dst
     }
 
@@ -219,7 +229,7 @@ class ProbeActivity : Activity() {
             say("执行：" + args.joinToString(" "))
             val pb = ProcessBuilder(cmd)
             pb.directory(root)
-            pb.environment()["LD_LIBRARY_PATH"] = libDir.absolutePath + ":" + applicationInfo.nativeLibraryDir
+            applyEnv(pb)
             pb.environment()["HOME"] = filesDir.absolutePath
             pb.environment()["DSH_HOME"] = File(filesDir, "dsh-home").absolutePath
             pb.redirectErrorStream(true)
@@ -240,23 +250,36 @@ class ProbeActivity : Activity() {
     }
 
 
+    /** node 子进程统一的环境：库路径 + 根证书（缺一样就连不上模型） */
+    private fun applyEnv(pb: ProcessBuilder) {
+        val libDir = File(filesDir, "termux/lib")
+        pb.environment()["LD_LIBRARY_PATH"] = libDir.absolutePath + ":" + applicationInfo.nativeLibraryDir
+        val ca = File(filesDir, "termux/cacert.pem")
+        if (ca.exists()) {
+            pb.environment()["SSL_CERT_FILE"] = ca.absolutePath
+            pb.environment()["NODE_EXTRA_CA_CERTS"] = ca.absolutePath
+        }
+    }
+
     /** 先用 node 直接打一次 HTTPS，确认这台手机上的网络到底通不通（省得靠猜）。 */
     private fun netProbe() {
         try {
             val libDir = prepareLibs()
             val exe = File(applicationInfo.nativeLibraryDir, "libnodebin.so")
-            val js = "const t=Date.now();" +
+            val js = "const tls=require('tls');console.log('roots='+(tls.rootCertificates?tls.rootCertificates.length:0));" +
+                "const t=Date.now();" +
                 "require('https').get('https://api.deepseek.com/',r=>{" +
                 "console.log('NET ok status='+r.statusCode+' '+(Date.now()-t)+'ms');r.resume();process.exit(0)})" +
-                ".on('error',e=>{console.log('NET fail code='+e.code+' msg='+e.message);process.exit(1)});" +
+                ".on('error',e=>{let x='';try{if(e.cert){x=' subj='+(e.cert.subject&&e.cert.subject.CN)+' iss='+(e.cert.issuer&&e.cert.issuer.CN)+' san='+(e.cert.subjectaltname||'')}}catch(_){}" +
+                "console.log('NET fail code='+e.code+x+' msg='+e.message);process.exit(1)});" +
                 "setTimeout(()=>{console.log('NET timeout 15s');process.exit(2)},15000);"
             val pb = ProcessBuilder(exe.absolutePath, "-e", js)
-            pb.environment()["LD_LIBRARY_PATH"] = libDir.absolutePath + ":" + applicationInfo.nativeLibraryDir
+            applyEnv(pb)
             pb.redirectErrorStream(true)
             val proc = pb.start()
             val text = proc.inputStream.bufferedReader().readText().trim()
             proc.waitFor()
-            say("网络自检：" + (text.lines().firstOrNull().orEmpty().take(180)))
+            text.lines().filter { it.isNotBlank() }.take(3).forEach { say("网络自检：" + it.take(200)) }
         } catch (t: Throwable) {
             say("网络自检异常：" + t.javaClass.simpleName + " / " + t.message)
         }
@@ -276,8 +299,8 @@ class ProbeActivity : Activity() {
             say("== 启动 DSHA 会话（profile=hermes）==")
             val pb = ProcessBuilder(exe.absolutePath, "--expose-internals", bin.absolutePath, "--profile", "hermes")
             pb.directory(root)
+            applyEnv(pb)
             val env = pb.environment()
-            env["LD_LIBRARY_PATH"] = libDir.absolutePath + ":" + applicationInfo.nativeLibraryDir
             env["HOME"] = filesDir.absolutePath
             env["DSH_HOME"] = home.absolutePath
             env["DEEPSEEK_API_KEY"] = key
@@ -394,7 +417,7 @@ class ProbeActivity : Activity() {
                      "console.log('INFO='+JSON.stringify((m.getNativeBindingInfo||m.getBindingInfo||function(){return 'none'})()));" +
                      "}catch(e){console.log('ERR='+e.message)}"
             val pb = ProcessBuilder(exe.absolutePath, "-e", js)
-            pb.environment()["LD_LIBRARY_PATH"] = libDir.absolutePath + ":" + applicationInfo.nativeLibraryDir
+            applyEnv(pb)
             pb.redirectErrorStream(true)
             val proc = pb.start()
             val out = proc.inputStream.bufferedReader().readText().trim()
