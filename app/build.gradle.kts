@@ -489,6 +489,8 @@ android {
         
         jniLibs {
             useLegacyPackaging = true
+            // node 可执行文件是当 .so 塞进 lib 目录的，别被 strip 掉
+            keepDebugSymbols += "**/libnodebin.so"
         }
         resources {
             excludes += "/META-INF/{AL2.0,LGPL2.1}"

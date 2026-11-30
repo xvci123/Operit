@@ -2,18 +2,16 @@ package com.ai.assistance.operit.core.plugins.node
 
 import android.content.Context
 import com.ai.assistance.operit.util.AppLogger
-import com.hermes.node.NodeLauncher
-import java.io.File
 
 /**
- * Node 运行时：把引擎拉起来。
+ * Node 运行时入口（历史包袱保留这个对象名，调用点不用改）。
  *
- * 用自己写的入口（[NodeLauncher]），不依赖任何第三方桥——
- * 之前借 React Native 那套桥，它绑着整套框架的生命周期，崩了七八次也补不齐。
+ * 现在的实现是 [HermesEngine]：外部进程跑 Termux 的 Node 26 + 真正的 DSHA，
+ * 不再是当年那套"在进程内 JNI 加载 libnode 18"的方式（安卓上跑不通，且多背 49MB）。
  *
- * 三条约束：
- *  - 后台线程启动（node::Start 会一直阻塞到 JS 结束）
- *  - 失败只记日志，绝不影响 App 正常使用
+ * 三条纪律不变：
+ *  - 后台线程启动（引擎会一直阻塞地读 stdout）
+ *  - 任何失败只写日志与状态文件，绝不影响 App 正常使用
  *  - 只启动一次
  */
 object HermesNodeRuntime {
@@ -21,33 +19,21 @@ object HermesNodeRuntime {
     private const val TAG = "HermesNode"
 
     @Volatile private var started = false
-    @Volatile private var statusText: String = "未启动"
 
-    fun status(): String = statusText
+    fun status(): String = HermesEngine.statusText()
 
     fun startAsync(context: Context) {
         if (started) return
         started = true
         val app = context.applicationContext
         Thread({
-                    try {
-                        val workDir = File(app.filesDir, "hermes/node")
-                        if (!workDir.exists()) workDir.mkdirs()
-                        val bootstrap = File(workDir, "bootstrap.js")
-                        if (!bootstrap.exists()) {
-                            app.assets.open("node/bootstrap.js").use { input ->
-                                bootstrap.outputStream().use { out -> input.copyTo(out) }
-                            }
-                        }
-                        statusText = "启动中"
-                        val code = NodeLauncher.startNative(bootstrap.absolutePath)
-                        statusText = "已结束（返回 $code）"
-                        AppLogger.i(TAG, "Node 启动完成：$statusText")
-                    } catch (e: Throwable) {
-                        statusText = "启动失败：" + (e.message ?: e.javaClass.simpleName)
-                        AppLogger.e(TAG, "Node 启动失败（已忽略，不影响 App）", e)
-                    }
-                }, "hermes-node")
-                .start()
+            try {
+                AppLogger.i(TAG, "准备启动 Hermes 引擎")
+                HermesEngine.boot(app)
+                AppLogger.i(TAG, "Hermes 引擎启动流程结束")
+            } catch (t: Throwable) {
+                AppLogger.e(TAG, "Hermes 引擎启动失败（已忽略，不影响 App）", t)
+            }
+        }, "hermes-engine").start()
     }
 }
