@@ -23,6 +23,11 @@ class ProbeActivity : Activity() {
     /** 完整原始日志（屏幕会截断，导出要走这份）。 */
     private val rawLog = StringBuilder()
 
+    /** 只往报告里写完整原文（屏幕显示用截断版就行）。 */
+    private fun rawFull(line: String) {
+        if (rawLog.length < 6_000_000) rawLog.append(line).append('\n')
+    }
+
     companion object {
         @Volatile var keepAlive: Any? = null
     }
@@ -30,9 +35,9 @@ class ProbeActivity : Activity() {
     /** 只在本次运行内存里存在的密钥（从输入框来），不落盘、不进安装包。 */
     private var typedKey: String = ""
 
-    private fun say(line: String) {
+    private fun say(line: String, toReport: Boolean = true) {
         Log.i("PROBE", line)
-        if (rawLog.length < 4_000_000) rawLog.append(line).append('\n')
+        if (toReport && rawLog.length < 4_000_000) rawLog.append(line).append('\n')
         val ts = SimpleDateFormat("HH:mm:ss", Locale.US).format(Date())
         runOnUiThread {
             lines.append(ts).append("  ").append(line).append('\n')
@@ -518,6 +523,21 @@ class ProbeActivity : Activity() {
 
 
 
+    /** 系统里有没有认到我们声明的无障碍服务（证明声明本身是对的）。 */
+    private fun declaredA11yServices(): String {
+        return try {
+            val it = android.content.Intent("android.accessibilityservice.AccessibilityService")
+            val list = packageManager.queryIntentServices(it, 0)
+            if (list.isEmpty()) {
+                "（系统里没有任何无障碍服务声明！）"
+            } else {
+                list.joinToString("、") { r -> r.serviceInfo.packageName + "/" + r.serviceInfo.name }
+            }
+        } catch (t: Throwable) {
+            "（查询失败：" + t.javaClass.simpleName + "）"
+        }
+    }
+
     /** 读系统设置里"已启用的无障碍服务"，用来判断到底有没有开。 */
     private fun enabledA11yList(): String {
         return try {
@@ -767,7 +787,8 @@ class ProbeActivity : Activity() {
                 sawAny = true
                 if (line.isBlank()) continue
                 val isAssistant = line.contains("assistant/")
-                say("<< " + line.take(if (isAssistant) 6000 else 220))
+                rawFull("<< " + line)
+                say("<< " + line.take(if (isAssistant) 6000 else 220), toReport = false)
                 if (isAssistant) grabText(line, reply)
                 if (line.contains("\"error\"") || line.contains("error:")) {
                     val e = line.substringAfter("\"error\"", "").take(300)
@@ -914,6 +935,7 @@ class ProbeActivity : Activity() {
         netProbe()
         shellProbe()
         startPhoneTools()
+        say("本机声明的无障碍服务：" + declaredA11yServices())
         say(
             "无障碍服务：" + (if (HermesA11yService.instance != null) {
                 "已开启（读屏/点按可用）"
