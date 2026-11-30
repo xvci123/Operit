@@ -585,43 +585,16 @@ class ProbeActivity : Activity() {
         return sb.toString()
     }
 
-    /** 一键导出：复制到剪贴板 + 存成 Download/919191978 下的 txt。 */
+    /** 一键导出：只复制到剪贴板，不写文件（免得留一堆 txt 要删）。 */
     private fun exportReport() {
         val text = buildReport()
-        // 1) 剪贴板
         try {
             val cm = getSystemService(CLIPBOARD_SERVICE) as android.content.ClipboardManager
             cm.setPrimaryClip(android.content.ClipData.newPlainText("hermes-report", text))
+            say("已复制到剪贴板（" + text.length + " 字），直接粘出来即可")
         } catch (t: Throwable) {
-            say("复制到剪贴板失败：" + t.javaClass.simpleName)
+            say("复制失败：" + t.javaClass.simpleName + " / " + (t.message ?: ""))
         }
-        // 2) 存文件（走 MediaStore，不需要存储权限）
-        val name = "hermes-report-" + SimpleDateFormat("MMdd-HHmm", Locale.US).format(Date()) + ".txt"
-        var saved = ""
-        try {
-            val values = android.content.ContentValues().apply {
-                put(android.provider.MediaStore.Downloads.DISPLAY_NAME, name)
-                put(android.provider.MediaStore.Downloads.MIME_TYPE, "text/plain")
-                put(android.provider.MediaStore.Downloads.RELATIVE_PATH, "Download/919191978")
-            }
-            val uri = contentResolver.insert(android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
-            if (uri != null) {
-                contentResolver.openOutputStream(uri)?.use { it.write(text.toByteArray(Charsets.UTF_8)) }
-                saved = "Download/919191978/$name"
-            }
-        } catch (t: Throwable) {
-            say("存文件失败：" + t.javaClass.simpleName + " / " + (t.message ?: ""))
-        }
-        val plain = File(filesDir, name)
-        try {
-            plain.writeText(text)
-        } catch (_: Throwable) {
-        }
-        say(
-            "已导出（" + text.length + " 字）：" +
-                (if (saved.isNotEmpty()) saved else "只存在 App 私有目录") +
-                "；也已复制到剪贴板"
-        )
     }
 
     /** node 子进程统一的环境：库路径 + 根证书（缺一样就连不上模型） */
@@ -872,8 +845,8 @@ class ProbeActivity : Activity() {
 
         // 模型名也做成可改：DeepSeek 那边改名字不用重编译
         val modelIn = android.widget.EditText(this)
-        modelIn.setText("deepseek-v4-pro")
-        modelIn.setHint("模型名（deepseek-v4-pro / deepseek-flash）")
+        modelIn.setText("deepseek-v4-flash")
+        modelIn.setHint("模型名（deepseek-v4-flash / deepseek-v4-pro）")
         modelIn.setTextColor(Color.parseColor("#E8EAED"))
         modelIn.setHintTextColor(Color.parseColor("#8A8F98"))
         modelIn.textSize = 13f
@@ -886,10 +859,23 @@ class ProbeActivity : Activity() {
         btn.text = "用这个密钥问一句"
         btnRow.addView(btn)
         val exportBtn = android.widget.Button(this)
-        exportBtn.text = "导出关键日志"
+        exportBtn.text = "复制关键日志"
         btnRow.addView(exportBtn)
         root.addView(btnRow)
         exportBtn.setOnClickListener { exportReport() }
+
+        val a11yBtn = android.widget.Button(this)
+        a11yBtn.text = "① 打开无障碍设置（开读屏）"
+        root.addView(a11yBtn)
+        a11yBtn.setOnClickListener {
+            try {
+                startActivity(android.content.Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS)
+                    .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
+                say("已跳到无障碍设置页：找到「已下载的服务 / 已安装的服务」里的 Node Probe，打开它")
+            } catch (t: Throwable) {
+                say("跳转失败，请手动去 设置 → 快捷与辅助 → 无障碍")
+            }
+        }
 
         out = TextView(this)
         out.setTextColor(Color.parseColor("#E8EAED"))
@@ -919,7 +905,7 @@ class ProbeActivity : Activity() {
                 say("密钥看着不对（一般以 sk- 开头），但你也可以直接点，让它自己报错")
             }
             typedKey = k
-            val m = modelIn.text.toString().trim().ifEmpty { "deepseek-v4-pro" }
+            val m = modelIn.text.toString().trim().ifEmpty { "deepseek-v4-flash" }
             say("模型：" + m)
             btn.isEnabled = false
             Thread {
@@ -933,7 +919,7 @@ class ProbeActivity : Activity() {
             runDsh(listOf("--version"))
             val k = apiKey()
             if (k.startsWith("sk-") && k != "sk-placeholder") {
-                runDshSession(k, "deepseek-v4-pro")
+                runDshSession(k, "deepseek-v4-flash")
             } else {
                 say("（没有可用密钥：在上面输入框粘贴密钥，再点按钮）")
             }
