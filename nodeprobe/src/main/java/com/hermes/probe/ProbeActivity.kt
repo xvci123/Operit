@@ -797,7 +797,7 @@ class ProbeActivity : Activity() {
                 if (!gotInit && line.contains("\"id\":1")) {
                     gotInit = true
                     say("== 握手成功，发一句话 ==")
-                    send("""{"jsonrpc":"2.0","id":2,"method":"session/prompt","params":{"sessionId":"$sid","contentBlocks":[{"type":"text","text":"用 phone 服务器上的工具做一次真实操作：1) 先 read_screen 看当前屏幕 2) 用 launch_app 打开 com.android.settings 3) 再 read_screen 一次，看是不是真的到了设置界面 4) 用 press_back 返回 5) 最后一次 read_screen 确认回来了。把每步的真实结果贴给我。"}]}}""")
+                    send("""{"jsonrpc":"2.0","id":2,"method":"session/prompt","params":{"sessionId":"$sid","contentBlocks":[{"type":"text","text":"用 phone 上的工具做一次真实点按测试：1) launch_app 打开 com.android.settings 2) read_screen 3) 用 tap 点一下屏幕上方那个「搜索设置项」所在的位置（坐标从第 2 步读到的来）4) 再 read_screen，看是不是出现了搜索输入框或光标 5) press_back 返回。把每一步的真实返回贴给我，并说明第 4 步和第 2 步有什么不同。"}]}}""")
                 }
                 if (line.contains("\"id\":2")) { say("== 已投递 prompt ==") }
             }
@@ -885,6 +885,9 @@ class ProbeActivity : Activity() {
         keyIn.setHintTextColor(Color.parseColor("#8A8F98"))
         keyIn.textSize = 13f
         keyIn.setSingleLine()
+        // 密码样式：界面上显示成圆点，读屏也读不到明文（上一轮它把密钥读进了报告）
+        keyIn.inputType = android.text.InputType.TYPE_CLASS_TEXT or
+            android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
         root.addView(keyIn)
 
         // 模型名也做成可改：DeepSeek 那边改名字不用重编译
