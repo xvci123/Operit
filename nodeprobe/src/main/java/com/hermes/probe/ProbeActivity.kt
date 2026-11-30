@@ -253,7 +253,8 @@ class ProbeActivity : Activity() {
             ) {
                 val a = HermesA11yService.instance
                 if (a == null) {
-                    "无障碍服务没开：请到 设置 → 无障碍 → 已下载的服务 里打开「Node Probe」和「Hermes 读屏与点按」，然后重试。"
+                    "无障碍服务没开。当前系统里已启用的无障碍服务：" + enabledA11yList() +
+                        "（如果这里没有 Node Probe，请到 设置 → 快捷与辅助 → 无障碍 → 已下载的服务 打开它）"
                 } else {
                     a.dumpScreen()
                 }
@@ -517,6 +518,19 @@ class ProbeActivity : Activity() {
 
 
 
+    /** 读系统设置里"已启用的无障碍服务"，用来判断到底有没有开。 */
+    private fun enabledA11yList(): String {
+        return try {
+            val v = android.provider.Settings.Secure.getString(
+                contentResolver,
+                android.provider.Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES
+            ).orEmpty()
+            if (v.isBlank()) "（一个都没启用）" else v
+        } catch (t: Throwable) {
+            "（读不到：" + t.javaClass.simpleName + "）"
+        }
+    }
+
     /** 从一条事件行里抽出有用信息（解析失败就跳过，不报错）。 */
     private fun reportLine(line: String): String? {
         val js = line.removePrefix("<<").trim()
@@ -531,13 +545,22 @@ class ProbeActivity : Activity() {
                     "  参数=" + data?.optString("arguments").orEmpty().take(300)
 
                 "tool/result" -> {
-                    val content = data?.optJSONObject("message")?.optJSONArray("content")
+                    val msg = data?.optJSONObject("message")
+                    val content = msg?.optJSONArray("content")
                     val t = StringBuilder()
                     if (content != null) for (i in 0 until content.length()) {
                         val c = content.optJSONObject(i) ?: continue
-                        if (c.optString("type") == "text") t.append(c.optString("text")).append('\n')
+                        // 不猜结构：只要是文字就拿出来；不是文字就把整块压缩贴出
+                        val txt = c.optString("text")
+                        if (txt.isNotEmpty()) t.append(txt).append('\n')
+                        else t.append(c.toString()).append('\n')
                     }
-                    "工具返回：" + t.toString().trim().take(800)
+                    if (t.isEmpty()) {
+                        // 兜底：把整个 data 压平，宁可难看也不丢信息
+                        "工具返回(原始)：" + data.toString().replace("\\n", " ").take(1200)
+                    } else {
+                        "工具返回：" + t.toString().trim().take(1500)
+                    }
                 }
 
                 "assistant/message" -> {
@@ -895,7 +918,7 @@ class ProbeActivity : Activity() {
             "无障碍服务：" + (if (HermesA11yService.instance != null) {
                 "已开启（读屏/点按可用）"
             } else {
-                "未开启 —— 读屏和点按要用它，请到 设置 → 无障碍 → 已下载的服务 → Node Probe 打开"
+                "未连接 —— 系统里已启用的是：" + enabledA11yList()
             })
         )
 
