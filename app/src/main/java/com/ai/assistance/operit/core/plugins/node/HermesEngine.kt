@@ -1,8 +1,6 @@
 package com.ai.assistance.operit.core.plugins.node
 
-import android.content.ContentValues
 import android.content.Context
-import android.provider.MediaStore
 import com.ai.assistance.operit.util.AppLogger
 import java.io.File
 import java.text.SimpleDateFormat
@@ -10,17 +8,6 @@ import java.util.Date
 import java.util.Locale
 import java.util.zip.ZipInputStream
 
-/**
- * Hermes 引擎：在主 App 里把真正的 DSHA 跑起来。
- *
- * 这一套是从探针（nodeprobe）里验证通过的实现搬过来的，和之前那套
- * "在进程内加载 libnode 18" 完全不同：
- *  - Node 是**外部进程**（Termux 的 Node 26 可执行文件），不是 JNI 加载
- *  - DSHA 是 npm 包解压后跑它自己的 bin.js
- *  - 一切安卓差异都在打包阶段打过补丁（flock / 硬链接 / bash 路径）
- *
- * 纪律：任何失败只写日志与状态文件，绝不抛到 App 主流程。
- */
 object HermesEngine {
 
     private const val TAG = "HermesEngine"
@@ -39,7 +26,6 @@ object HermesEngine {
 
     fun isRunning(): Boolean = process?.isAlive == true
 
-    /** 一次性启动；重复调用无副作用。 */
     fun boot(context: Context) {
         if (booted) return
         booted = true
@@ -56,12 +42,6 @@ object HermesEngine {
         }
     }
 
-    // ---------------- 环境准备 ----------------
-
-    /**
-     * 依赖库：只存唯一真实文件，其余名字在运行时建软链接。
-     * （安装包塞不进软链接，ICU 那个 33MB 的数据曾经被存了三遍）
-     */
     private fun prepareLibs(context: Context): File {
         val dst = File(context.filesDir, "hermes/lib").apply { mkdirs() }
         val names = context.assets.list("termux/lib").orEmpty().filter { it != "links.txt" }
@@ -97,7 +77,6 @@ object HermesEngine {
         } catch (t: Throwable) {
             note(context, "软链接失败：" + t.javaClass.simpleName)
         }
-        // 根证书：安卓的根证书库 Node/OpenSSL 读不到，必须自备
         try {
             val ca = File(context.filesDir, "hermes/cacert.pem")
             if (!ca.exists() || ca.length() < 1000) {
@@ -110,7 +89,6 @@ object HermesEngine {
         return dst
     }
 
-    /** 解压 DSHA 核心包（带版本戳，换包才会重解）。 */
     private fun extractDsh(context: Context, onLog: (String) -> Unit) {
         val dst = File(context.filesDir, "hermes/dsh")
         val stamp = File(context.filesDir, "hermes/dsh.stamp")
@@ -147,7 +125,6 @@ object HermesEngine {
         onLog("解压 DSHA 核心包耗时 " + ((System.currentTimeMillis() - t0) / 1000) + " 秒")
     }
 
-    /** dsh profile：与上游 sdk 预设一致（base 完整工具集 + sdk-app 的 JSON-RPC 外壳）。 */
     private fun ensureProfile(context: Context) {
         val prof = File(File(context.filesDir, "hermes/dsh-home"), "profiles/$PROFILE")
         prof.mkdirs()
@@ -160,7 +137,6 @@ object HermesEngine {
         File(prof, "node_modules").mkdirs()
     }
 
-    /** 密钥：先用开发期的明文文件，正式版要换成 Keystore。 */
     private fun apiKey(context: Context): String {
         val cands = ArrayList<File>()
         context.getExternalFilesDir(null)?.let { cands.add(File(it, "hermes-key.txt")) }
@@ -184,10 +160,8 @@ object HermesEngine {
             env["SSL_CERT_FILE"] = ca.absolutePath
             env["NODE_EXTRA_CA_CERTS"] = ca.absolutePath
         }
-        // DSHA 的 bash 工具在打包阶段已改成读 DSH_SHELL；安卓上直接用系统 sh
         env["DSH_SHELL"] = "/system/bin/sh"
         env["PATH"] = "/system/bin:/system/xbin"
-        // Termux 版 node 把临时目录编译成了 com.termux 路径，必须改指
         val tmp = File(context.filesDir, "hermes/tmp").apply { mkdirs() }
         env["TMPDIR"] = tmp.absolutePath
         env["TMP"] = tmp.absolutePath
@@ -196,8 +170,6 @@ object HermesEngine {
         env["DSH_HOME"] = File(context.filesDir, "hermes/dsh-home").absolutePath
         env["DSH_PERMISSION_MODE"] = "danger-full-access"
     }
-
-    // ---------------- 跑会话 ----------------
 
     private fun runSession(context: Context, libDir: File) {
         val exe = File(context.applicationInfo.nativeLibraryDir, "libnodebin.so")
@@ -222,6 +194,7 @@ object HermesEngine {
         process = proc
         val writer = proc.outputStream.bufferedWriter()
         val reader = proc.inputStream.bufferedReader()
+
         fun send(line: String) {
             writer.write(line + "\n")
             writer.flush()
@@ -248,7 +221,7 @@ object HermesEngine {
                 note(context, "握手成功")
                 send(
                     """{"jsonrpc":"2.0","id":2,"method":"session/prompt","params":{"sessionId":"$sid",""" +
-                        """"contentBlocks":[{"type":"text","text":"用一句话说明你现在的运行环境（操作系统、能不能执行命令）。"}]}}"""
+                        """"contentBlocks":[{"type":"text","text":"用一句话说明你现在的运行环境。"}]}}"""
                 )
             }
             if (line.contains("\"type\":\"tool/call\"")) toolCalls++
@@ -276,7 +249,6 @@ object HermesEngine {
                 }
             }
             if (line.contains("\"id\":2") || line.contains("turn/end")) {
-                // 拿到回答就收工，但**不杀进程**：引擎要常驻
                 break
             }
         }
@@ -285,11 +257,8 @@ object HermesEngine {
             context,
             "会话完成：工具调用 $toolCalls 次；回答=" + (if (text.isEmpty()) "（空，可能是密钥问题）" else text.take(400))
         )
-        note(context, "引擎进程存活=" + proc.isAlive + "（常驻中）")
-        synchronized(log) { writeStatus(context) }
+        note(context, "引擎进程存活=" + proc.isAlive)
     }
-
-    // ---------------- 状态落盘（方便外部排查） ----------------
 
     fun note(context: Context, line: String) {
         AppLogger.i(TAG, line)
@@ -306,18 +275,6 @@ object HermesEngine {
         }
         runCatching {
             context.getExternalFilesDir(null)?.let { File(it, "hermes-status.txt").writeText(text) }
-        }
-        runCatching {
-            val name = "hermes-status.txt"
-            val values = ContentValues().apply {
-                put(MediaStore.Downloads.DISPLAY_NAME, name)
-                put(MediaStore.Downloads.MIME_TYPE, "text/plain")
-                put(MediaStore.Downloads.RELATIVE_PATH, "Download/919191978")
-            }
-            val uri = context.contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
-            if (uri != null) {
-                context.contentResolver.openOutputStream(uri)?.use { it.write(text.toByteArray(Charsets.UTF_8)) }
-            }
         }
     }
 }

@@ -14,16 +14,13 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-/** 把每一步直接显示在屏幕上（不依赖日志系统）。 */
 class ProbeActivity : Activity() {
 
     private lateinit var out: TextView
     private val lines = StringBuilder()
 
-    /** 完整原始日志（屏幕会截断，导出要走这份）。 */
     private val rawLog = StringBuilder()
 
-    /** 只往报告里写完整原文（屏幕显示用截断版就行）。 */
     private fun rawFull(line: String) {
         if (rawLog.length < 6_000_000) rawLog.append(line).append('\n')
     }
@@ -32,7 +29,6 @@ class ProbeActivity : Activity() {
         @Volatile var keepAlive: Any? = null
     }
 
-    /** 只在本次运行内存里存在的密钥（从输入框来），不落盘、不进安装包。 */
     private var typedKey: String = ""
 
     private fun say(line: String, toReport: Boolean = true) {
@@ -51,13 +47,6 @@ class ProbeActivity : Activity() {
         }
     }
 
-
-    /**
-     * 密钥来源（按顺序找）：
-     *   1. 手机上下载目录里的 hermes-key.txt —— 换密钥不用重新编译装包
-     *   2. 环境变量 HERMES_KEY
-     *   3. 占位符（能验证协议，但模型会拒绝）
-     */
     private fun apiKey(): String {
         if (typedKey.isNotEmpty()) {
             say("密钥：输入框（${typedKey.length} 位）")
@@ -102,9 +91,6 @@ class ProbeActivity : Activity() {
         return "sk-placeholder"
     }
 
-
-    // ============ 手机能力（MCP 工具）第一步：不需要额外授权就能用的 ============
-
     private var mcp: McpServer? = null
     private val mcpPort = 8723
 
@@ -122,7 +108,6 @@ class ProbeActivity : Activity() {
             put("description", desc)
         }
 
-    /** 起 MCP 服务器，把手机能力交出去。 */
     private fun startPhoneTools() {
         val tools = ArrayList<McpServer.ToolDef>()
 
@@ -249,7 +234,6 @@ class ProbeActivity : Activity() {
             }
         )
 
-
         tools.add(
             McpServer.ToolDef(
                 "read_screen",
@@ -331,13 +315,11 @@ class ProbeActivity : Activity() {
         mcp?.start()
     }
 
-    /** 跑一条手机 shell 命令，带超时。 */
     private fun runShell(cmd: String): String {
         return try {
             val pb = ProcessBuilder("/system/bin/sh", "-c", cmd)
             pb.redirectErrorStream(true)
             val proc = pb.start()
-            // 关掉 stdin：否则像 pwd/id 这种命令可能一直等输入，永远不退出
             try {
                 proc.outputStream.close()
             } catch (_: Throwable) {
@@ -365,12 +347,6 @@ class ProbeActivity : Activity() {
         }
     }
 
-    /** 把 assets 里的依赖库复制到私有目录，返回该目录。
-     *
-     * 安装包本身塞不进软链接，所以包里只存每个库的唯一真实文件，
-     * 其余的“名字”（libz.so.1 这类）写在 links.txt 里，这里现建软链接。
-     * 这样同一个 33MB 的 ICU 数据只占一份，不再一个名字存一份。
-     */
     private fun prepareLibs(): File {
         val dst = File(filesDir, "termux/lib").apply { mkdirs() }
         val names = assets.list("termux/lib").orEmpty().filter { it != "links.txt" }
@@ -399,7 +375,6 @@ class ProbeActivity : Activity() {
                             java.nio.file.Files.createSymbolicLink(link.toPath(), target.toPath())
                             links++
                         } catch (t: Throwable) {
-                            // 建不了软链接就退回复制（只为不卡住流程）
                             try {
                                 target.copyTo(link, overwrite = true)
                                 linkFail++
@@ -413,7 +388,6 @@ class ProbeActivity : Activity() {
             say("软链接失败：" + t.message)
         }
         say("依赖库 ${names.size} 个（新解 ${copied}，软链接 ${links}，退回拷贝 ${linkFail}）")
-        // 根证书：安卓的根证书库 Node/OpenSSL 读不到，得自己放一份
         try {
             val ca = File(dst.parentFile, "cacert.pem")
             if (!ca.exists() || ca.length() < 1000) {
@@ -426,7 +400,6 @@ class ProbeActivity : Activity() {
         return dst
     }
 
-    /** 直接执行 Node 二进制，打印版本。 */
     private fun runNodeExe() {
         try {
             val libDir = prepareLibs()
@@ -453,12 +426,9 @@ class ProbeActivity : Activity() {
         }
     }
 
-
-    /** 解开 assets 里的 DSHA 核心包（只解一次）。 */
     private fun unzipDsh(): File {
         val dst = File(filesDir, "dsh")
         val marker = File(dst, "dsh/lib/bin.js")
-        // 版本戳：换了内容就必须重解，否则一直跑旧副本
         val stamp = File(dst, ".hermes-pack-version")
         val want = "v" + packageManager.getPackageInfo(packageName, 0).lastUpdateTime
         if (marker.exists() && stamp.exists() && stamp.readText().trim() == want) {
@@ -489,7 +459,6 @@ class ProbeActivity : Activity() {
         return dst
     }
 
-    /** 用 Node 26 跑 DSHA 的入口（先只看版本/帮助）。 */
     private fun runDsh(args: List<String>) {
         try {
             val libDir = prepareLibs()
@@ -521,9 +490,6 @@ class ProbeActivity : Activity() {
         }
     }
 
-
-
-    /** 系统里有没有认到我们声明的无障碍服务（证明声明本身是对的）。 */
     private fun declaredA11yServices(): String {
         return try {
             val it = android.content.Intent("android.accessibilityservice.AccessibilityService")
@@ -538,7 +504,6 @@ class ProbeActivity : Activity() {
         }
     }
 
-    /** 读系统设置里"已启用的无障碍服务"，用来判断到底有没有开。 */
     private fun enabledA11yList(): String {
         return try {
             val v = android.provider.Settings.Secure.getString(
@@ -551,7 +516,6 @@ class ProbeActivity : Activity() {
         }
     }
 
-    /** 从一条事件行里抽出有用信息（解析失败就跳过，不报错）。 */
     private fun reportLine(line: String): String? {
         val js = line.removePrefix("<<").trim()
         if (!js.startsWith("{")) return null
@@ -570,13 +534,11 @@ class ProbeActivity : Activity() {
                     val t = StringBuilder()
                     if (content != null) for (i in 0 until content.length()) {
                         val c = content.optJSONObject(i) ?: continue
-                        // 不猜结构：只要是文字就拿出来；不是文字就把整块压缩贴出
                         val txt = c.optString("text")
                         if (txt.isNotEmpty()) t.append(txt).append('\n')
                         else t.append(c.toString()).append('\n')
                     }
                     if (t.isEmpty()) {
-                        // 兜底：把整个 data 压平，宁可难看也不丢信息
                         "工具返回(原始)：" + data.toString().replace("\\n", " ").take(1200)
                     } else {
                         "工具返回：" + t.toString().trim().take(1500)
@@ -603,7 +565,6 @@ class ProbeActivity : Activity() {
         }
     }
 
-    /** 生成一份精简报告：只保留排查需要的东西。 */
     private fun buildReport(): String {
         val sb = StringBuilder()
         val ts = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(Date())
@@ -628,7 +589,6 @@ class ProbeActivity : Activity() {
         return sb.toString()
     }
 
-    /** 一键导出：只复制到剪贴板，不写文件（免得留一堆 txt 要删）。 */
     private fun exportReport() {
         val text = buildReport()
         try {
@@ -640,7 +600,6 @@ class ProbeActivity : Activity() {
         }
     }
 
-    /** node 子进程统一的环境：库路径 + 根证书（缺一样就连不上模型） */
     private fun applyEnv(pb: ProcessBuilder) {
         val libDir = File(filesDir, "termux/lib")
         val env = pb.environment()
@@ -650,22 +609,15 @@ class ProbeActivity : Activity() {
             env["SSL_CERT_FILE"] = ca.absolutePath
             env["NODE_EXTRA_CA_CERTS"] = ca.absolutePath
         }
-        // DSHA 的 bash 工具写死了 argv ["bash","-c",...]。
-        // 安卓 10+ 不允许执行 App 私有目录里的文件（execve EACCES），
-        // 所以不能"放个 bash 入口"，只能在打包时把它改成读 DSH_SHELL。
         env["DSH_SHELL"] = "/system/bin/sh"
         env["PATH"] = "/system/bin:/system/xbin"
-        // Termux 版 node 把临时目录编译成了 com.termux 的路径（不存在），
-        // 不指过来的话 DSHA 的 spill / 临时文件都会 ENOENT
         val tmpDir = File(filesDir, "tmp").apply { mkdirs() }
         env["TMPDIR"] = tmpDir.absolutePath
         env["TMP"] = tmpDir.absolutePath
         env["TEMP"] = tmpDir.absolutePath
-        // 没有界面就没有人点"同意"，审批放行为 never；真正的闸由我们自己的策略层管
         env["DSH_PERMISSION_MODE"] = "danger-full-access"
     }
 
-    /** 先自己验一遍 shell 通不通（省得模型报错还要猜是不是环境问题）。 */
     private fun shellProbe() {
         try {
             val exe = File(applicationInfo.nativeLibraryDir, "libnodebin.so")
@@ -689,7 +641,6 @@ class ProbeActivity : Activity() {
         }
     }
 
-    /** 先用 node 直接打一次 HTTPS，确认这台手机上的网络到底通不通（省得靠猜）。 */
     private fun netProbe() {
         try {
             val libDir = prepareLibs()
@@ -713,7 +664,6 @@ class ProbeActivity : Activity() {
         }
     }
 
-    /** 启动 DSHA 的 sdk-minimal 配置，走 JSON-RPC 握手并问一句。 */
     private fun runDshSession(key: String, model: String) {
         try {
             val libDir = prepareLibs()
@@ -747,7 +697,6 @@ class ProbeActivity : Activity() {
             var reply = StringBuilder()
             var lastError = ""
 
-            // 从事件 JSON 里粗略抠出 "text":"..." 片段（够看清楚回复就行）
             fun grabText(line: String, into: StringBuilder) {
                 var i = line.indexOf("\"text\":\"")
                 while (i >= 0) {
@@ -812,18 +761,14 @@ class ProbeActivity : Activity() {
         }
     }
 
-
-    /** 现场生成一个 dsh profile（sdk-minimal 组合）。 */
     private fun ensureProfile(): File {
         val prof = File(File(filesDir, "dsh-home"), "profiles/hermes")
         prof.mkdirs()
         File(prof, "package.json").writeText(
-            // 与上游 sdk 预设一致：base（完整工具集）+ sdk-app（stdio JSON-RPC 外壳）
             """{"name":"dsh-profile-hermes","private":true,"dependencies":{},""" +
             """"dsh":{"profile":{"bundles":["@deepseek-ai/dsh-base","@deepseek-ai/dsh-sdk-app"]}}}"""
         )
         File(prof, "cordis.yml").writeText("[]\n")
-        // 把 DSHA 自带的 mcp-client 插件插进来，连我们起的手机工具服务器
         File(prof, "cordis.patch.yml").writeText(
             """
             - insert:
@@ -832,18 +777,15 @@ class ProbeActivity : Activity() {
                   config:
                     transport: streamable-http
                     serverName: phone
-                    url: http://127.0.0.1:$mcpPort/mcp
+                    url: http:
                     toolCallTimeoutMs: 30000
             """.trimIndent() + "\n"
         )
-        // 让模块解析能看到我们的包目录
         val nm = File(prof, "node_modules")
         nm.mkdirs()
         return prof
     }
 
-
-    /** 诊断：设备上那份替身文件到底是什么内容、加载后返回什么。 */
     private fun diagShim(root: File) {
         val shim = File(root, "dsh/node_modules/node-addon-require-builtin-android-arm64/index.js")
         say("替身存在=" + shim.exists() + " 大小=" + shim.length())
@@ -878,19 +820,16 @@ class ProbeActivity : Activity() {
         root.setBackgroundColor(Color.parseColor("#0D0E10"))
         root.setPadding(28, 70, 28, 28)
 
-        // 密钥输入框：只在内存里用，不落盘、不进安装包
         val keyIn = android.widget.EditText(this)
         keyIn.hint = "把密钥粘这里（只本次运行使用，不写进 App）"
         keyIn.setTextColor(Color.parseColor("#E8EAED"))
         keyIn.setHintTextColor(Color.parseColor("#8A8F98"))
         keyIn.textSize = 13f
         keyIn.setSingleLine()
-        // 密码样式：界面上显示成圆点，读屏也读不到明文（上一轮它把密钥读进了报告）
         keyIn.inputType = android.text.InputType.TYPE_CLASS_TEXT or
             android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
         root.addView(keyIn)
 
-        // 模型名也做成可改：DeepSeek 那边改名字不用重编译
         val modelIn = android.widget.EditText(this)
         modelIn.setText("deepseek-v4-flash")
         modelIn.setHint("模型名（deepseek-v4-flash / deepseek-v4-pro）")
@@ -962,7 +901,6 @@ class ProbeActivity : Activity() {
             }.start()
         }
 
-        // 自动跑：先看版本；有密钥就顺手问一句，没有就等按钮
         Thread {
             runDsh(listOf("--version"))
             val k = apiKey()

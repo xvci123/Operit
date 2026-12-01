@@ -7,16 +7,6 @@ import android.graphics.Rect
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 
-/**
- * 无障碍服务：这是"手"的真正来源。
- *
- * 有了它才能做三件事：
- *   1. 读当前屏幕上有哪些文字、按钮、它们的坐标
- *   2. 在指定坐标点一下（dispatchGesture，真的会动）
- *   3. 从 A 滑到 B、按返回
- *
- * 注意：必须在系统设置 → 无障碍 里手动打开（安卓的安全设计，任何 App 都一样）。
- */
 class HermesA11yService : AccessibilityService() {
 
     companion object {
@@ -34,12 +24,10 @@ class HermesA11yService : AccessibilityService() {
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
-        // 我们只按需读取，不做常驻监听
     }
 
     override fun onInterrupt() {}
 
-    /** 把当前屏幕上的文字和坐标读出来（给模型看的"屏幕内容"）。 */
     fun dumpScreen(): String {
         val root = try {
             rootInActiveWindow
@@ -82,7 +70,6 @@ class HermesA11yService : AccessibilityService() {
         }
     }
 
-    /** 在坐标上点一下。 */
     fun tap(x: Int, y: Int): Boolean {
         val path = Path()
         path.moveTo(x.toFloat(), y.toFloat())
@@ -92,10 +79,8 @@ class HermesA11yService : AccessibilityService() {
         return dispatchGesture(gesture, null, null)
     }
 
-    /** 按返回。 */
     fun back(): Boolean = performGlobalAction(GLOBAL_ACTION_BACK)
 
-    /** 从 (x1,y1) 滑到 (x2,y2)。 */
     fun swipe(x1: Int, y1: Int, x2: Int, y2: Int, ms: Long): Boolean {
         val path = Path()
         path.moveTo(x1.toFloat(), y1.toFloat())

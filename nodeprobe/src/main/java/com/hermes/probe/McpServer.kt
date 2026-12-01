@@ -8,22 +8,12 @@ import java.net.InetAddress
 import java.net.ServerSocket
 import java.net.Socket
 
-/**
- * 极简 MCP 服务器（Streamable HTTP 传输）。
- *
- * 为什么自己写：安卓上要跑的是 DSHA（它有现成的 dsh-mcp-client），
- * 我们这边只需要一个"插座"——把手机能力按 MCP 规范交出去。
- * 协议只有三个方法：initialize / tools/list / tools/call。
- *
- * 只监听 127.0.0.1，外面连不进来。
- */
 class McpServer(
     private val port: Int,
     private val tools: List<ToolDef>,
     private val log: (String) -> Unit
 ) {
 
-    /** 一个工具：名字、说明、参数表、真正干活的方法。 */
     class ToolDef(
         val name: String,
         val description: String,
@@ -86,12 +76,10 @@ class McpServer(
             if (requestLine.isEmpty()) return
 
             if (method != "POST") {
-                // 不需要 SSE 长连接，直接告诉对方只能用 POST
                 respond(sock.getOutputStream(), 405, "text/plain", "只支持 POST")
                 return
             }
 
-            // 有的客户端会一次性发一批（json-rpc batch）
             val out = if (body.trimStart().startsWith("[")) {
                 val arr = JSONArray(body)
                 val res = JSONArray()
@@ -105,13 +93,11 @@ class McpServer(
             }
 
             if (out == null) {
-                // 只有通知，没有要回的
                 respond(sock.getOutputStream(), 202, "application/json", "")
             } else {
                 respond(sock.getOutputStream(), 200, "application/json", out)
             }
             if (contentType.isEmpty()) {
-                // 有些客户端不带 content-type，按 JSON 处理即可
             }
         } catch (t: Throwable) {
             log("MCP 连接异常：" + t.javaClass.simpleName + " / " + (t.message ?: ""))
@@ -123,7 +109,6 @@ class McpServer(
         }
     }
 
-    /** 处理一条 JSON-RPC。返回 null 表示这是通知（不需要回）。 */
     private fun handleOne(req: JSONObject?): String? {
         if (req == null) return null
         val method = req.optString("method")
@@ -131,7 +116,6 @@ class McpServer(
         val id = req.opt("id")
 
         if (!hasId) {
-            // notifications/initialized 之类，不用回
             return null
         }
 
