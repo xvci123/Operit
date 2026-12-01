@@ -1,6 +1,7 @@
 package com.ai.assistance.operit.core.plugins.node
 
 import android.content.Context
+import com.ai.assistance.operit.data.preferences.ModelConfigManager
 import com.ai.assistance.operit.util.AppLogger
 import java.io.File
 import java.text.SimpleDateFormat
@@ -22,6 +23,8 @@ object HermesEngine {
     @Volatile
     private var process: Process? = null
 
+    private var bridge: HermesMcpBridge? = null
+
     fun statusText(): String = synchronized(log) { log.toString() }
 
     fun isRunning(): Boolean = process?.isAlive == true
@@ -35,6 +38,8 @@ object HermesEngine {
             val libDir = prepareLibs(app)
             extractDsh(app) { s -> note(app, s) }
             ensureProfile(app)
+            bridge = HermesMcpBridge(app, HermesMcpBridge.PORT)
+            bridge?.start()
             runSession(app, libDir)
         } catch (t: Throwable) {
             note(app, "引擎异常：" + t.javaClass.simpleName + " / " + (t.message ?: ""))
@@ -133,11 +138,35 @@ object HermesEngine {
                 """"dsh":{"profile":{"bundles":["@deepseek-ai/dsh-base","@deepseek-ai/dsh-sdk-app"]}}}"""
         )
         File(prof, "cordis.yml").writeText("[]\n")
-        File(prof, "cordis.patch.yml").writeText("[]\n")
+        File(prof, "cordis.patch.yml").writeText(
+            "- insert:\n" +
+                "    - id: operit-tools\n" +
+                "      name: '@deepseek-ai/dsh-mcp-client'\n" +
+                "      config:\n" +
+                "        transport: streamable-http\n" +
+                "        serverName: operit\n" +
+                "        url: http://127.0.0.1:" + HermesMcpBridge.PORT + "/mcp\n" +
+                "        toolCallTimeoutMs: 60000\n"
+        )
         File(prof, "node_modules").mkdirs()
     }
 
+    private fun operitConfig(context: Context): Pair<String, String> {
+        return try {
+            val mgr = ModelConfigManager(context)
+            val cfg = kotlinx.coroutines.runBlocking { mgr.getModelConfig(ModelConfigManager.DEFAULT_CONFIG_ID) }
+            val key = cfg?.apiKey.orEmpty().trim()
+            val model = cfg?.modelName.orEmpty()
+            val m = if (model.contains("pro", ignoreCase = true)) "deepseek-v4-pro" else "deepseek-v4-flash"
+            key to m
+        } catch (t: Throwable) {
+            "" to "deepseek-v4-flash"
+        }
+    }
+
     private fun apiKey(context: Context): String {
+        val fromOperit = operitConfig(context).first
+        if (fromOperit.isNotEmpty()) return fromOperit
         val cands = ArrayList<File>()
         context.getExternalFilesDir(null)?.let { cands.add(File(it, "hermes-key.txt")) }
         cands.add(File(context.filesDir, "hermes-key.txt"))
@@ -203,7 +232,7 @@ object HermesEngine {
         val sid = "hermes-" + System.currentTimeMillis()
         send(
             """{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"provider":"deepseek-official",""" +
-                """"model":"deepseek-v4-flash","cwd":"${work.absolutePath}","sessionId":"$sid"}}"""
+                """"model":"${operitConfig(context).second}","cwd":"${work.absolutePath}","sessionId":"$sid"}}"""
         )
 
         val deadline = System.currentTimeMillis() + SESSION_TIMEOUT_MS
@@ -221,7 +250,7 @@ object HermesEngine {
                 note(context, "握手成功")
                 send(
                     """{"jsonrpc":"2.0","id":2,"method":"session/prompt","params":{"sessionId":"$sid",""" +
-                        """"contentBlocks":[{"type":"text","text":"用一句话说明你现在的运行环境。"}]}}"""
+                        """"contentBlocks":[{"type":"text","text":"先调用 mcp__operit__operit_tools_list 看看这台手机侧有哪些工具，然后挑一个只读的调用一次，把真实结果告诉我。"}]}}"""
                 )
             }
             if (line.contains("\"type\":\"tool/call\"")) toolCalls++
