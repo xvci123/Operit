@@ -35,9 +35,11 @@ class HermesMcpBridge(private val context: Context, private val port: Int) {
                     Thread({ serve(sock) }, "hermes-mcp").start()
                 }
             }, "hermes-mcp-accept").start()
+            android.util.Log.i(TAG, "MCP 监听 127.0.0.1:$port")
             AppLogger.i(TAG, "MCP 监听 127.0.0.1:$port")
             true
         } catch (t: Throwable) {
+            android.util.Log.e(TAG, "MCP 启动失败", t)
             AppLogger.e(TAG, "MCP 启动失败", t)
             false
         }

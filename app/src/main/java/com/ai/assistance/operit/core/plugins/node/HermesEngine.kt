@@ -290,6 +290,7 @@ object HermesEngine {
     }
 
     fun note(context: Context, line: String) {
+        android.util.Log.i(TAG, line)
         AppLogger.i(TAG, line)
         synchronized(log) {
             log.append(SimpleDateFormat("HH:mm:ss", Locale.US).format(Date())).append("  ").append(line).append('\n')
