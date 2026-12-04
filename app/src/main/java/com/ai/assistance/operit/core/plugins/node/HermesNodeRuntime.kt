@@ -17,10 +17,13 @@ object HermesNodeRuntime {
         val app = context.applicationContext
         Thread({
             try {
+                android.util.Log.i(TAG, "准备启动 Hermes 引擎")
                 AppLogger.i(TAG, "准备启动 Hermes 引擎")
                 HermesEngine.boot(app)
+                android.util.Log.i(TAG, "Hermes 引擎启动流程结束")
                 AppLogger.i(TAG, "Hermes 引擎启动流程结束")
             } catch (t: Throwable) {
+                android.util.Log.e(TAG, "Hermes 引擎启动失败", t)
                 AppLogger.e(TAG, "Hermes 引擎启动失败（已忽略）", t)
             }
         }, "hermes-engine").start()

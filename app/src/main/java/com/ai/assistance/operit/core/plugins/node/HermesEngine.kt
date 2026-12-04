@@ -1,6 +1,9 @@
 package com.ai.assistance.operit.core.plugins.node
 
+import android.content.ContentValues
 import android.content.Context
+import android.net.Uri
+import android.provider.MediaStore
 import com.ai.assistance.operit.data.preferences.ModelConfigManager
 import com.ai.assistance.operit.util.AppLogger
 import java.io.File
@@ -24,6 +27,10 @@ object HermesEngine {
     private var process: Process? = null
 
     private var bridge: HermesMcpBridge? = null
+
+    private var statusUri: Uri? = null
+
+    private val bootStamp = SimpleDateFormat("MMdd-HHmmss", Locale.US).format(Date())
 
     fun statusText(): String = synchronized(log) { log.toString() }
 
@@ -305,6 +312,20 @@ object HermesEngine {
         }
         runCatching {
             context.getExternalFilesDir(null)?.let { File(it, "hermes-status.txt").writeText(text) }
+        }
+        if (!com.ai.assistance.operit.BuildConfig.DEBUG) return
+        runCatching {
+            if (statusUri == null) {
+                val values = ContentValues().apply {
+                    put(MediaStore.Downloads.DISPLAY_NAME, "hermes-" + bootStamp + ".txt")
+                    put(MediaStore.Downloads.MIME_TYPE, "text/plain")
+                    put(MediaStore.Downloads.RELATIVE_PATH, "Download/Hermes")
+                }
+                statusUri = context.contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+            }
+            statusUri?.let { uri ->
+                context.contentResolver.openOutputStream(uri, "wt")?.use { it.write(text.toByteArray(Charsets.UTF_8)) }
+            }
         }
     }
 }
