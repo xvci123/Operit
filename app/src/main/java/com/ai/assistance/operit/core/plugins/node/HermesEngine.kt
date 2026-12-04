@@ -282,6 +282,9 @@ object HermesEngine {
 
         val deadline = System.currentTimeMillis() + SESSION_TIMEOUT_MS
         var gotInit = false
+        var prompted = false
+        var idle = false
+        var lastEventAt = System.currentTimeMillis()
         val reply = StringBuilder()
         var toolCalls = 0
         val raw = StringBuilder()
@@ -296,48 +299,56 @@ object HermesEngine {
                 return
             }
             if (line.isBlank()) continue
-            if (raw.length < 8000) raw.append(line.take(700)).append('\n')
-            if (!gotInit && line.contains("\"id\":1")) {
-                gotInit = true
-                note(context, "握手成功")
-                send(
-                    """{"jsonrpc":"2.0","id":2,"method":"session/prompt","params":{"sessionId":"$sid",""" +
-                        """"contentBlocks":[{"type":"text","text":"先调用 mcp__operit__operit_tools_list 看看这台手机侧有哪些工具，然后挑一个只读的调用一次，把真实结果告诉我。"}]}}"""
-                )
+            if (raw.length < 12000) raw.append(line.take(900)).append('\n')
+
+            val obj = try {
+                org.json.JSONObject(line)
+            } catch (_: Throwable) {
+                null
             }
-            if (line.contains("\"type\":\"tool/call\"")) toolCalls++
-            if (line.contains("assistant/message") || line.contains("assistant/attempt")) {
-                var i = line.indexOf("\"text\":\"")
-                while (i >= 0) {
-                    var j = i + 8
-                    val sb = StringBuilder()
-                    while (j < line.length) {
-                        val c = line[j]
-                        if (c == '\\') {
-                            val n = line.getOrNull(j + 1)
-                            when (n) {
-                                'n' -> { sb.append('\n'); j += 2; continue }
-                                '"', '\\', '/' -> { sb.append(n); j += 2; continue }
-                                else -> { j += 2; continue }
-                            }
-                        }
-                        if (c == '"') break
-                        sb.append(c)
-                        j++
+            if (obj == null) continue
+            val method = obj.optString("method")
+            if (method.isEmpty()) {
+                if (!gotInit && obj.optInt("id", -1) == 1) {
+                    gotInit = true
+                    note(context, "握手成功")
+                    send(
+                        """{"jsonrpc":"2.0","id":2,"method":"session/prompt","params":{"sessionId":"$sid",""" +
+                            """"contentBlocks":[{"type":"text","text":"先列出 operit 服务器提供的手机侧工具，然后挑一个只读的调用一次，把真实结果告诉我。"}]}}"""
+                    )
+                    prompted = true
+                    lastEventAt = System.currentTimeMillis()
+                }
+                continue
+            }
+            val params = obj.optJSONObject("params")
+            when (method) {
+                "session.event" -> {
+                    lastEventAt = System.currentTimeMillis()
+                    val ev = params?.optJSONObject("event")
+                    if (ev != null) {
+                        val type = ev.optString("type")
+                        if (type.contains("tool")) toolCalls++
+                        collectText(ev, reply)
                     }
-                    reply.append(sb)
-                    i = line.indexOf("\"text\":\"", j)
+                }
+
+                "session.status" -> {
+                    lastEventAt = System.currentTimeMillis()
+                    val st = params?.optString("status").orEmpty()
+                    if (prompted && (st == "idle" || st == "ready")) idle = true
                 }
             }
-            if (line.contains("\"id\":2") || line.contains("turn/end")) {
-                break
-            }
+            if (prompted && idle && System.currentTimeMillis() - lastEventAt > 1200) break
+            if (prompted && System.currentTimeMillis() - lastEventAt > 25000) break
         }
+
         val text = reply.toString().trim()
         if (!gotInit) note(context, "会话超时：" + (SESSION_TIMEOUT_MS / 1000) + " 秒内没收到握手回应")
+        if (gotInit && !prompted) note(context, "已握手但没发出提问")
         note(
             context,
-            "会话完成：工具调用 $toolCalls 次；回答=" + (if (text.isEmpty()) "（空）" else text.take(400))
+            "会话结束：工具调用 $toolCalls 次；回答=" + (if (text.isEmpty()) "（空）" else text.take(600))
         )
         note(context, "原始报文：\n" + raw)
         note(context, "引擎进程存活=" + proc.isAlive)
@@ -349,6 +360,26 @@ object HermesEngine {
         synchronized(log) {
             log.append(SimpleDateFormat("HH:mm:ss", Locale.US).format(Date())).append("  ").append(line).append('\n')
             writeStatus(context)
+        }
+    }
+
+    private fun collectText(node: Any?, out: StringBuilder) {
+        when (node) {
+            is org.json.JSONArray -> for (i in 0 until node.length()) collectText(node.opt(i), out)
+            is org.json.JSONObject -> {
+                val type = node.optString("type")
+                if (type == "text" || type == "markdown") {
+                    val t = node.optString("text")
+                    if (t.isNotEmpty()) out.append(t)
+                } else if (type != "reasoning") {
+                    val keys = node.keys()
+                    while (keys.hasNext()) {
+                        val k = keys.next()
+                        if (k == "text") continue
+                        collectText(node.opt(k), out)
+                    }
+                }
+            }
         }
     }
 
