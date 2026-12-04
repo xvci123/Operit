@@ -20,11 +20,16 @@ class HermesMcpBridge(private val context: Context, private val port: Int) {
     @Volatile
     private var running = false
 
-    fun start(): Boolean {
+    fun start(): Int {
         return try {
-            val s = ServerSocket(port, 8, InetAddress.getByName("127.0.0.1"))
+            val s = try {
+                ServerSocket(port, 8, InetAddress.getByName("127.0.0.1"))
+            } catch (_: Throwable) {
+                ServerSocket(0, 8, InetAddress.getByName("127.0.0.1"))
+            }
             serverSocket = s
             running = true
+            val actual = s.localPort
             Thread({
                 while (running) {
                     val sock = try {
@@ -35,13 +40,13 @@ class HermesMcpBridge(private val context: Context, private val port: Int) {
                     Thread({ serve(sock) }, "hermes-mcp").start()
                 }
             }, "hermes-mcp-accept").start()
-            android.util.Log.i(TAG, "MCP 监听 127.0.0.1:$port")
-            AppLogger.i(TAG, "MCP 监听 127.0.0.1:$port")
-            true
+            android.util.Log.i(TAG, "MCP 监听 127.0.0.1:$actual")
+            AppLogger.i(TAG, "MCP 监听 127.0.0.1:$actual")
+            actual
         } catch (t: Throwable) {
             android.util.Log.e(TAG, "MCP 启动失败", t)
             AppLogger.e(TAG, "MCP 启动失败", t)
-            false
+            -1
         }
     }
 

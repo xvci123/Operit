@@ -28,6 +28,8 @@ object HermesEngine {
 
     private var bridge: HermesMcpBridge? = null
 
+    private var bridgePort: Int = -1
+
     private var statusUri: Uri? = null
 
     private val bootStamp = SimpleDateFormat("MMdd-HHmmss", Locale.US).format(Date())
@@ -44,10 +46,10 @@ object HermesEngine {
             note(app, "== 引擎启动 ==")
             val libDir = prepareLibs(app)
             extractDsh(app) { s -> note(app, s) }
-            ensureProfile(app)
             bridge = HermesMcpBridge(app, HermesMcpBridge.PORT)
-            val ok = bridge?.start() == true
-            note(app, "MCP 监听 127.0.0.1:" + HermesMcpBridge.PORT + " -> " + ok)
+            bridgePort = bridge?.start() ?: -1
+            note(app, "MCP 端口 " + bridgePort)
+            ensureProfile(app)
             runSession(app, libDir)
         } catch (t: Throwable) {
             note(app, "引擎异常：" + t.javaClass.simpleName + " / " + (t.message ?: ""))
@@ -146,6 +148,7 @@ object HermesEngine {
                 """"dsh":{"profile":{"bundles":["@deepseek-ai/dsh-base","@deepseek-ai/dsh-sdk-app"]}}}"""
         )
         File(prof, "cordis.yml").writeText("[]\n")
+        val listen = if (bridgePort > 0) bridgePort else HermesMcpBridge.PORT
         File(prof, "cordis.patch.yml").writeText(
             "- insert:\n" +
                 "    - id: operit-tools\n" +
@@ -153,7 +156,7 @@ object HermesEngine {
                 "      config:\n" +
                 "        transport: streamable-http\n" +
                 "        serverName: operit\n" +
-                "        url: http://127.0.0.1:" + HermesMcpBridge.PORT + "/mcp\n" +
+                "        url: http://127.0.0.1:" + listen + "/mcp\n" +
                 "        toolCallTimeoutMs: 60000\n"
         )
         File(prof, "node_modules").mkdirs()
@@ -281,6 +284,7 @@ object HermesEngine {
         var gotInit = false
         val reply = StringBuilder()
         var toolCalls = 0
+        val raw = StringBuilder()
         while (System.currentTimeMillis() < deadline) {
             val line = try {
                 queue.poll(500, java.util.concurrent.TimeUnit.MILLISECONDS)
@@ -292,6 +296,7 @@ object HermesEngine {
                 return
             }
             if (line.isBlank()) continue
+            if (raw.length < 8000) raw.append(line.take(700)).append('\n')
             if (!gotInit && line.contains("\"id\":1")) {
                 gotInit = true
                 note(context, "握手成功")
@@ -332,8 +337,9 @@ object HermesEngine {
         if (!gotInit) note(context, "会话超时：" + (SESSION_TIMEOUT_MS / 1000) + " 秒内没收到握手回应")
         note(
             context,
-            "会话完成：工具调用 $toolCalls 次；回答=" + (if (text.isEmpty()) "（空，可能是密钥问题）" else text.take(400))
+            "会话完成：工具调用 $toolCalls 次；回答=" + (if (text.isEmpty()) "（空）" else text.take(400))
         )
+        note(context, "原始报文：\n" + raw)
         note(context, "引擎进程存活=" + proc.isAlive)
     }
 
