@@ -16,7 +16,7 @@ object HermesEngine {
 
     private const val TAG = "HermesEngine"
     private const val PROFILE = "hermes"
-    private const val SESSION_TIMEOUT_MS = 90_000L
+    private const val SESSION_TIMEOUT_MS = 180_000L
 
     private val log = StringBuilder()
 
