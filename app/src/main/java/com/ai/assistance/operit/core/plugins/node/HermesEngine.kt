@@ -312,9 +312,28 @@ object HermesEngine {
                 if (!gotInit && obj.optInt("id", -1) == 1) {
                     gotInit = true
                     note(context, "握手成功")
-                    send(
-                        """{"jsonrpc":"2.0","id":2,"method":"session/prompt","params":{"sessionId":"$sid",""" +
-                            """"contentBlocks":[{"type":"text","text":"先列出 operit 服务器提供的手机侧工具，然后挑一个只读的调用一次，把真实结果告诉我。"}]}}"""
+                    val promptJson = org.json.JSONObject().apply {
+                        put("jsonrpc", "2.0")
+                        put("id", 2)
+                        put("method", "session/prompt")
+                        put(
+                            "params",
+                            org.json.JSONObject().apply {
+                                put("sessionId", sid)
+                                put(
+                                    "contentBlocks",
+                                    org.json.JSONArray().put(
+                                        org.json.JSONObject().apply {
+                                            put("type", "text")
+                                            put("text", askText())
+                                        }
+                                    )
+                                )
+                            }
+                        )
+                    }
+                    send(promptJson.toString())
+                    note(context, "提问：" + askText().take(200))
                     )
                     prompted = true
                     lastEventAt = System.currentTimeMillis()
@@ -361,6 +380,24 @@ object HermesEngine {
             log.append(SimpleDateFormat("HH:mm:ss", Locale.US).format(Date())).append("  ").append(line).append('\n')
             writeStatus(context)
         }
+    }
+
+    private fun askText(): String {
+        val fallback = "先列出 operit 服务器提供的手机侧工具，然后挑一个只读的调用一次，把真实结果告诉我。"
+        val cands = listOf(
+            File(android.os.Environment.getExternalStorageDirectory(), "Download/Hermes/hermes-ask.txt"),
+            File("/storage/emulated/0/Download/Hermes/hermes-ask.txt")
+        )
+        for (f in cands) {
+            try {
+                if (f.isFile) {
+                    val t = f.readText().trim()
+                    if (t.isNotEmpty()) return t
+                }
+            } catch (_: Throwable) {
+            }
+        }
+        return fallback
     }
 
     private fun collectText(node: Any?, out: StringBuilder) {
