@@ -46,7 +46,8 @@ object HermesEngine {
             extractDsh(app) { s -> note(app, s) }
             ensureProfile(app)
             bridge = HermesMcpBridge(app, HermesMcpBridge.PORT)
-            bridge?.start()
+            val ok = bridge?.start() == true
+            note(app, "MCP 监听 127.0.0.1:" + HermesMcpBridge.PORT + " -> " + ok)
             runSession(app, libDir)
         } catch (t: Throwable) {
             note(app, "引擎异常：" + t.javaClass.simpleName + " / " + (t.message ?: ""))
@@ -159,16 +160,40 @@ object HermesEngine {
     }
 
     private fun operitConfig(context: Context): Pair<String, String> {
-        return try {
+        try {
             val mgr = ModelConfigManager(context)
             val cfg = kotlinx.coroutines.runBlocking { mgr.getModelConfig(ModelConfigManager.DEFAULT_CONFIG_ID) }
             val key = cfg?.apiKey.orEmpty().trim()
-            val model = cfg?.modelName.orEmpty()
-            val m = if (model.contains("pro", ignoreCase = true)) "deepseek-v4-pro" else "deepseek-v4-flash"
-            key to m
-        } catch (t: Throwable) {
-            "" to "deepseek-v4-flash"
+            if (key.isNotEmpty()) {
+                val model = cfg?.modelName.orEmpty()
+                return key to modelOf(model)
+            }
+        } catch (_: Throwable) {
         }
+        val scanned = scanDatastoreKey(context)
+        return scanned to "deepseek-v4-flash"
+    }
+
+    private fun modelOf(name: String): String =
+        if (name.contains("pro", ignoreCase = true)) "deepseek-v4-pro" else "deepseek-v4-flash"
+
+    private fun scanDatastoreKey(context: Context): String {
+        val dir = File(context.filesDir, "datastore")
+        val files = dir.listFiles() ?: return ""
+        val re = Regex("\"apiKey\"\\s*:\\s*\"([^\"]+)\"")
+        for (f in files) {
+            if (!f.isFile || f.length() > 4_000_000) continue
+            val text = try {
+                f.readBytes().toString(Charsets.UTF_8)
+            } catch (_: Throwable) {
+                continue
+            }
+            for (m in re.findAll(text)) {
+                val v = m.groupValues[1].trim()
+                if (v.startsWith("sk-") && v.length > 20) return v
+            }
+        }
+        return ""
     }
 
     private fun apiKey(context: Context): String {
@@ -229,7 +254,17 @@ object HermesEngine {
         val proc = pb.start()
         process = proc
         val writer = proc.outputStream.bufferedWriter()
-        val reader = proc.inputStream.bufferedReader()
+        val queue = java.util.concurrent.LinkedBlockingQueue<String>()
+        Thread({
+            try {
+                proc.inputStream.bufferedReader().forEachLine { line ->
+                    if (queue.size < 4000) queue.offer(line)
+                }
+            } catch (_: Throwable) {
+            } finally {
+                queue.offer("__EOF__")
+            }
+        }, "hermes-reader").start()
 
         fun send(line: String) {
             writer.write(line + "\n")
@@ -247,7 +282,12 @@ object HermesEngine {
         val reply = StringBuilder()
         var toolCalls = 0
         while (System.currentTimeMillis() < deadline) {
-            val line = reader.readLine() ?: run {
+            val line = try {
+                queue.poll(500, java.util.concurrent.TimeUnit.MILLISECONDS)
+            } catch (_: InterruptedException) {
+                null
+            } ?: continue
+            if (line == "__EOF__") {
                 note(context, "引擎 stdout 结束")
                 return
             }
@@ -289,6 +329,7 @@ object HermesEngine {
             }
         }
         val text = reply.toString().trim()
+        if (!gotInit) note(context, "会话超时：" + (SESSION_TIMEOUT_MS / 1000) + " 秒内没收到握手回应")
         note(
             context,
             "会话完成：工具调用 $toolCalls 次；回答=" + (if (text.isEmpty()) "（空，可能是密钥问题）" else text.take(400))
