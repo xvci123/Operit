@@ -34,12 +34,14 @@ object HermesSessionClient {
 
     fun isReady(): Boolean = ready
 
-    fun attach(proc: Process) {
-        val w = proc.outputStream.bufferedWriter()
+    fun attach(proc: Process, reader: java.io.BufferedReader, w: BufferedWriter) {
         writer = w
         Thread({
             try {
-                proc.inputStream.bufferedReader().forEachLine { line -> dispatch(line) }
+                while (true) {
+                    val line = reader.readLine() ?: break
+                    dispatch(line)
+                }
             } catch (_: Throwable) {
             } finally {
                 ready = false

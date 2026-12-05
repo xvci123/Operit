@@ -257,17 +257,21 @@ object HermesEngine {
         val proc = pb.start()
         process = proc
 
+        val reader = proc.inputStream.bufferedReader()
         val queue = java.util.concurrent.LinkedBlockingQueue<String>()
-        Thread({
+        val handOver = java.util.concurrent.atomic.AtomicBoolean(false)
+        val handshakeReader = Thread({
             try {
-                proc.inputStream.bufferedReader().forEachLine { line ->
+                while (!handOver.get()) {
+                    val line = reader.readLine() ?: break
                     if (queue.size < 4000) queue.offer(line)
                 }
             } catch (_: Throwable) {
             } finally {
-                queue.offer("__EOF__")
+                if (!handOver.get()) queue.offer("__EOF__")
             }
-        }, "hermes-reader").start()
+        }, "hermes-handshake-reader")
+        handshakeReader.start()
 
         val writer = proc.outputStream.bufferedWriter()
         fun send(line: String) {
@@ -312,7 +316,9 @@ object HermesEngine {
                     return
                 }
                 note(context, "握手成功")
-                HermesSessionClient.attach(proc)
+                handOver.set(true)
+                handshakeReader.join(1500)
+                HermesSessionClient.attach(proc, reader, writer)
                 note(context, "会话通道已就绪（等待界面提问）")
                 return
             }

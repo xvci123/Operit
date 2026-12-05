@@ -47,7 +47,7 @@ class HermesChatPlugin : MessageProcessingPlugin {
                     continue
                 }
                 if (done.isCompleted) break
-                if (controller.isQuiet()) break
+                if (controller.isTurnEnded()) break
             }
             while (true) {
                 val chunk = controller.poll(0) ?: break
@@ -73,9 +73,13 @@ class HermesChatPlugin : MessageProcessingPlugin {
             val type = event.optString("type")
             val data = event.optJSONObject("data")
             when (type) {
-                "step/start" -> sawStepStart = true
-
-                "step/end" -> if (sawStepStart) lastStepEndAt = System.currentTimeMillis()
+                "turn/end" -> {
+                    turnEnded = true
+                    val reason = data?.optJSONObject("reason")?.optString("kind").orEmpty()
+                    if (reason.isNotEmpty() && reason != "completed") {
+                        pending.offer("\n（回合结束：$reason）")
+                    }
+                }
 
                 "assistant/message", "assistant/attempt" -> {
                     val message = data?.opt("message")
@@ -96,8 +100,10 @@ class HermesChatPlugin : MessageProcessingPlugin {
                         .ifEmpty { data?.optString("callId").orEmpty() }
                     val message = data?.optJSONObject("message")
                     val text = extractToolText(message)
+                    val isError = message?.optBoolean("isError", false) == true ||
+                        data?.opt("error") != null && data?.opt("error") != org.json.JSONObject.NULL
                     if (callId.isNotEmpty()) openToolIds.remove(callId)
-                    pending.offer(HermesEventRenderer.toolResultText(callId, text))
+                    pending.offer(HermesEventRenderer.toolResultText(callId, text, isError))
                 }
             }
         }
@@ -139,14 +145,7 @@ class HermesChatPlugin : MessageProcessingPlugin {
                     if (t.isNotEmpty()) pending.offer(t)
                 }
 
-                "tool-call" -> {
-                    closeThinking()
-                    val callId = block.optString("callId").ifEmpty { block.optString("id") }
-                    val name = block.optString("name")
-                    val args = parseArgs(block.opt("arguments"))
-                    if (callId.isNotEmpty()) openToolIds.add(callId)
-                    pending.offer(HermesEventRenderer.toolOpen(callId, name, args))
-                }
+                "tool-call" -> closeThinking()
             }
         }
 
@@ -186,19 +185,10 @@ class HermesChatPlugin : MessageProcessingPlugin {
             closeThinking()
         }
 
-        private val quietMs = 4_000L
-
         @Volatile
-        private var lastStepEndAt = 0L
+        private var turnEnded = false
 
-        @Volatile
-        private var sawStepStart = false
-
-        fun isQuiet(): Boolean {
-            val ended = lastStepEndAt
-            if (ended == 0L) return false
-            return System.currentTimeMillis() - ended > quietMs
-        }
+        fun isTurnEnded(): Boolean = turnEnded
 
         override fun cancel() {
             if (closed.compareAndSet(false, true)) {

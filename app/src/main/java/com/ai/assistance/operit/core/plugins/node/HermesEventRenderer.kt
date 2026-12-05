@@ -29,12 +29,15 @@ object HermesEventRenderer {
         return sb.toString()
     }
 
-    fun toolResultText(callId: String, text: String): String {
+    fun toolResultText(callId: String, text: String, isError: Boolean): String {
         val name = toolCallIds.remove(callId) ?: "tool"
+        val status = if (isError) "error" else "success"
         val sb = StringBuilder()
-        sb.append("\n<tool_result name=\"").append(escape(name)).append("\">\n")
-        sb.append(escape(text))
-        sb.append("\n</tool_result>\n")
+        sb.append("\n<tool_result name=\"").append(escape(name)).append("\" status=\"").append(status).append("\">\n")
+        sb.append("<content>\n")
+        sb.append(escape(if (text.isBlank()) "（无内容）" else text))
+        sb.append("\n</content>\n")
+        sb.append("</tool_result>\n")
         return sb.toString()
     }
 
