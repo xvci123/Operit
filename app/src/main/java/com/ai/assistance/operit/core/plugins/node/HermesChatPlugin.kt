@@ -72,7 +72,6 @@ class HermesChatPlugin : MessageProcessingPlugin {
 
         private val pending = java.util.concurrent.LinkedBlockingQueue<String>()
         private val closed = AtomicBoolean(false)
-        private val inThinking = AtomicBoolean(false)
         private val openToolIds = java.util.Collections.synchronizedSet(HashSet<String>())
 
         fun onEvent(event: JSONObject) {
@@ -163,11 +162,8 @@ class HermesChatPlugin : MessageProcessingPlugin {
                 }
 
                 "reasoning" -> {
-                    if (inThinking.compareAndSet(false, true)) {
-                        pending.offer(HermesEventRenderer.thinkingOpen())
-                    }
                     val t = block.optString("text")
-                    if (t.isNotEmpty()) pending.offer(t)
+                    if (t.isNotEmpty()) thinkBuffer.append(t)
                 }
 
                 "tool-call" -> closeThinking()
@@ -196,10 +192,14 @@ class HermesChatPlugin : MessageProcessingPlugin {
             return message.optString("text")
         }
 
+        private val thinkBuffer = StringBuilder()
+
         private fun closeThinking() {
-            if (inThinking.compareAndSet(true, false)) {
-                pending.offer(HermesEventRenderer.thinkingClose())
-            }
+            if (thinkBuffer.isEmpty()) return
+            pending.offer(HermesEventRenderer.thinkingOpen())
+            pending.offer(thinkBuffer.toString())
+            pending.offer(HermesEventRenderer.thinkingClose())
+            thinkBuffer.setLength(0)
         }
 
         fun poll(waitMs: Long): String? {

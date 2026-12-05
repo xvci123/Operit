@@ -301,10 +301,15 @@ object HermesEngine {
         val reader = proc.inputStream.bufferedReader()
         val queue = java.util.concurrent.LinkedBlockingQueue<String>()
         val handOver = java.util.concurrent.atomic.AtomicBoolean(false)
+        val tailLines = java.util.concurrent.ConcurrentLinkedQueue<String>()
         val handshakeReader = Thread({
             try {
                 while (!handOver.get()) {
                     val line = reader.readLine() ?: break
+                    if (tailLines.size < 20) tailLines.offer(line) else {
+                        tailLines.poll()
+                        tailLines.offer(line)
+                    }
                     if (queue.size < 4000) queue.offer(line)
                 }
             } catch (_: Throwable) {
@@ -346,7 +351,9 @@ object HermesEngine {
                 null
             } ?: continue
             if (line == "__EOF__") {
-                note(context, "引擎 stdout 结束（握手阶段）")
+                val code = runCatching { proc.waitFor() }.getOrDefault(-999)
+                note(context, "引擎进程退出（握手阶段），退出码=" + code)
+                note(context, "最后输出：\n" + tailLines.joinToString("\n").takeLast(1800))
                 return
             }
             if (line.isBlank()) continue

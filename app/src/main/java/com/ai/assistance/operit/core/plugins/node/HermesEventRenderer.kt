@@ -13,8 +13,9 @@ object HermesEventRenderer {
 
     fun toolOpen(callId: String, name: String, args: JSONObject?): String {
         toolCallIds[callId] = name
+        val shown = displayName(name)
         val sb = StringBuilder()
-        sb.append("\n<tool name=\"").append(escape(name)).append("\">")
+        sb.append("\n<tool name=\"").append(escape(shown)).append("\">")
         if (args != null) {
             val keys = args.keys()
             while (keys.hasNext()) {
@@ -30,7 +31,7 @@ object HermesEventRenderer {
     }
 
     fun toolResultText(callId: String, text: String, isError: Boolean): String {
-        val name = toolCallIds.remove(callId) ?: "tool"
+        val name = displayName(toolCallIds.remove(callId) ?: "tool")
         val status = if (isError) "error" else "success"
         val sb = StringBuilder()
         sb.append("\n<tool_result name=\"").append(escape(name)).append("\" status=\"").append(status).append("\">\n")
@@ -39,6 +40,11 @@ object HermesEventRenderer {
         sb.append("\n</content>\n")
         sb.append("</tool_result>\n")
         return sb.toString()
+    }
+
+    private fun displayName(raw: String): String {
+        val i = raw.indexOf("__", raw.indexOf("__") + 2)
+        return if (raw.startsWith("mcp__") && i > 0) raw.substring(i + 2) else raw
     }
 
     fun thinkingOpen(): String = "\n<think>\n"
