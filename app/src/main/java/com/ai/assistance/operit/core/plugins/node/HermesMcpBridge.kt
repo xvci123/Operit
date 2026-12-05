@@ -34,18 +34,18 @@ class HermesMcpBridge(private val context: Context, private val port: Int) {
                 while (running) {
                     val sock = try {
                         s.accept()
-                    } catch (t: Throwable) {
+                    } catch (_: Throwable) {
                         break
                     }
                     Thread({ serve(sock) }, "hermes-mcp").start()
                 }
             }, "hermes-mcp-accept").start()
-            android.util.Log.i(TAG, "MCP 监听 127.0.0.1:$actual")
-            AppLogger.i(TAG, "MCP 监听 127.0.0.1:$actual")
+            android.util.Log.i(TAG, "手机能力通道 127.0.0.1:$actual")
+            AppLogger.i(TAG, "手机能力通道 127.0.0.1:$actual")
             actual
         } catch (t: Throwable) {
-            android.util.Log.e(TAG, "MCP 启动失败", t)
-            AppLogger.e(TAG, "MCP 启动失败", t)
+            android.util.Log.e(TAG, "手机能力通道启动失败", t)
+            AppLogger.e(TAG, "手机能力通道启动失败", t)
             -1
         }
     }
@@ -86,7 +86,7 @@ class HermesMcpBridge(private val context: Context, private val port: Int) {
             if (out == null) respond(sock.getOutputStream(), 202, "application/json", "")
             else respond(sock.getOutputStream(), 200, "application/json", out)
         } catch (t: Throwable) {
-            AppLogger.e(TAG, "MCP 连接异常", t)
+            AppLogger.e(TAG, "连接异常", t)
         } finally {
             runCatching { sock.close() }
         }
@@ -104,34 +104,21 @@ class HermesMcpBridge(private val context: Context, private val port: Int) {
                     put("protocolVersion", if (v.isNotBlank()) v else "2024-11-05")
                     put("capabilities", JSONObject().put("tools", JSONObject()))
                     put("serverInfo", JSONObject().apply {
-                        put("name", "operit")
-                        put("version", "0.1.0")
+                        put("name", "phone")
+                        put("version", "1.0.0")
                     })
                 })
             }
 
             "ping" -> ok(id, JSONObject())
 
-            "tools/list" -> ok(id, JSONObject().put("tools", JSONArray().apply {
-                put(toolSchema("operit_tools_list", "列出这台手机侧可调用的全部工具名与用途。", emptyList()))
-                put(
-                    toolSchema(
-                        "operit_tool_call",
-                        "调用手机侧的某个工具。name 来自 operit_tools_list，args 是该工具参数的 JSON 对象。",
-                        listOf("name")
-                    )
-                )
-            }))
+            "tools/list" -> ok(id, JSONObject().put("tools", buildToolSchemas()))
 
             "tools/call" -> {
                 val p = req.optJSONObject("params")
                 val name = p?.optString("name").orEmpty()
                 val args = p?.optJSONObject("arguments") ?: JSONObject()
-                val text = when (name) {
-                    "operit_tools_list" -> listTools()
-                    "operit_tool_call" -> callTool(args)
-                    else -> "没有这个工具：" + name
-                }
+                val text = callPhoneTool(name, args)
                 ok(id, JSONObject().apply {
                     put("content", JSONArray().put(JSONObject().apply {
                         put("type", "text")
@@ -145,48 +132,40 @@ class HermesMcpBridge(private val context: Context, private val port: Int) {
         }
     }
 
-    private fun toolSchema(name: String, desc: String, required: List<String>): JSONObject {
-        val props = JSONObject()
-        if (name == "operit_tool_call") {
-            props.put("name", JSONObject().apply {
-                put("type", "string")
-                put("description", "工具名")
-            })
-            props.put("args", JSONObject().apply {
-                put("type", "object")
-                put("description", "该工具的参数对象")
+    private fun buildToolSchemas(): JSONArray {
+        val arr = JSONArray()
+        for (t in PHONE_TOOLS) {
+            val props = JSONObject()
+            val required = JSONArray()
+            for (p in t.params) {
+                props.put(p.name, JSONObject().apply {
+                    put("type", p.type)
+                    put("description", p.description)
+                })
+                if (p.required) required.put(p.name)
+            }
+            arr.put(JSONObject().apply {
+                put("name", t.name)
+                put("description", t.description)
+                put("inputSchema", JSONObject().apply {
+                    put("type", "object")
+                    put("properties", props)
+                    put("required", required)
+                    put("additionalProperties", false)
+                })
             })
         }
-        return JSONObject().apply {
-            put("name", name)
-            put("description", desc)
-            put("inputSchema", JSONObject().apply {
-                put("type", "object")
-                put("properties", props)
-                put("required", JSONArray(required))
-                put("additionalProperties", false)
-            })
-        }
+        return arr
     }
 
-    private fun listTools(): String {
-        val handler = AIToolHandler.getInstance(context)
-        handler.registerDefaultTools()
-        val sb = StringBuilder()
-        handler.getAllToolNames().forEach { n ->
-            val d = runCatching { handler.getToolDescription(n) }.getOrDefault("")
-            sb.append(n).append("  ").append(d.take(80)).append('\n')
+    private fun callPhoneTool(name: String, args: JSONObject): String {
+        if (name.isBlank()) return "缺少工具名"
+        if (PHONE_TOOLS.none { it.name == name }) {
+            return "没有这个手机工具：$name"
         }
-        return sb.toString()
-    }
-
-    private fun callTool(args: JSONObject): String {
-        val name = args.optString("name").trim()
-        if (name.isEmpty()) return "需要 name 参数"
-        val argObj = args.optJSONObject("args") ?: JSONObject()
         val params = ArrayList<ToolParameter>()
-        argObj.keys().forEach { k ->
-            val v = argObj.opt(k)
+        args.keys().forEach { k ->
+            val v = args.opt(k)
             params.add(ToolParameter(k, if (v == null || v == JSONObject.NULL) "" else v.toString()))
         }
         val handler = AIToolHandler.getInstance(context)
@@ -194,9 +173,9 @@ class HermesMcpBridge(private val context: Context, private val port: Int) {
         return try {
             val r = handler.executeTool(AITool(name = name, parameters = params))
             val body = r.result.toString()
-            "success=" + r.success + "\n" + (r.error ?: "") + "\n" + body.take(6000)
+            if (r.success) body.take(6000) else "失败：" + (r.error ?: body.take(2000))
         } catch (t: Throwable) {
-            "调用失败：" + t.javaClass.simpleName + " / " + (t.message ?: "")
+            "调用异常：" + t.javaClass.simpleName + " / " + (t.message ?: "")
         }
     }
 
@@ -257,8 +236,67 @@ class HermesMcpBridge(private val context: Context, private val port: Int) {
         out.flush()
     }
 
+    private data class Param(val name: String, val type: String, val description: String, val required: Boolean)
+
+    private data class PhoneTool(val name: String, val description: String, val params: List<Param>)
+
     companion object {
         private const val TAG = "HermesMcp"
         const val PORT = 8788
+
+        private val PHONE_TOOLS = listOf(
+            PhoneTool(
+                "get_page_info",
+                "读取当前屏幕上的所有文字和控件坐标。操作手机的第一步：先看再点。",
+                listOf(Param("format", "string", "可选，输出格式", false))
+            ),
+            PhoneTool(
+                "tap",
+                "点击屏幕上的一个坐标点或控件。",
+                listOf(
+                    Param("x", "number", "横坐标", true),
+                    Param("y", "number", "纵坐标", true)
+                )
+            ),
+            PhoneTool(
+                "swipe",
+                "在屏幕上滑动。",
+                listOf(
+                    Param("x1", "number", "起点横坐标", true),
+                    Param("y1", "number", "起点纵坐标", true),
+                    Param("x2", "number", "终点横坐标", true),
+                    Param("y2", "number", "终点纵坐标", true),
+                    Param("duration", "number", "滑动时长（毫秒）", false)
+                )
+            ),
+            PhoneTool(
+                "capture_screenshot",
+                "给当前屏幕截图。",
+                listOf(Param("file_path", "string", "保存路径", false))
+            ),
+            PhoneTool(
+                "start_app",
+                "打开手机上的一个应用。",
+                listOf(Param("package_name", "string", "应用包名，如 com.android.settings", true))
+            ),
+            PhoneTool(
+                "list_installed_apps",
+                "列出手机上已安装的应用。",
+                listOf(Param("include_system", "boolean", "是否包含系统应用", false))
+            ),
+            PhoneTool(
+                "get_notifications",
+                "读取通知栏里的通知。",
+                listOf(Param("limit", "number", "最多返回几条", false))
+            ),
+            PhoneTool(
+                "send_notification",
+                "发一条通知到通知栏。",
+                listOf(
+                    Param("title", "string", "通知标题", true),
+                    Param("message", "string", "通知内容", true)
+                )
+            )
+        )
     }
 }

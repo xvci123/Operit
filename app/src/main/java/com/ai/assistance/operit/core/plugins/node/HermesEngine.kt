@@ -151,11 +151,11 @@ object HermesEngine {
         val listen = if (bridgePort > 0) bridgePort else HermesMcpBridge.PORT
         File(prof, "cordis.patch.yml").writeText(
             "- insert:\n" +
-                "    - id: operit-tools\n" +
+                "    - id: phone-tools\n" +
                 "      name: '@deepseek-ai/dsh-mcp-client'\n" +
                 "      config:\n" +
                 "        transport: streamable-http\n" +
-                "        serverName: operit\n" +
+                "        serverName: phone\n" +
                 "        url: http://127.0.0.1:" + listen + "/mcp\n" +
                 "        toolCallTimeoutMs: 60000\n"
         )
