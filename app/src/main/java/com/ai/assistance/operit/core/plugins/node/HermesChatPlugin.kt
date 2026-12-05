@@ -43,6 +43,13 @@ class HermesChatPlugin : MessageProcessingPlugin {
         )
         if (!started) return null
 
+        val streamClient = HermesStreamClient(
+            sessionId = sessionId,
+            port = HermesEngine.streamPort(),
+            onDelta = { kind, t -> controller.onDelta(kind, t) }
+        )
+        streamClient.start()
+
         AppLogger.i(TAG, "已交给 DSHA：session=$sessionId")
 
         val stream: Stream<String> = stream {
@@ -75,6 +82,7 @@ class HermesChatPlugin : MessageProcessingPlugin {
                 emit(chunk)
             }
             controller.finish()
+            streamClient.stop()
             val reason = done.getCompleted()
             if (reason.isNotEmpty()) emit("\n\n（$reason）")
         }
@@ -121,6 +129,10 @@ class HermesChatPlugin : MessageProcessingPlugin {
 
                 "assistant/message", "assistant/attempt" -> {
                     val message = data?.opt("message")
+                    if (type == "assistant/attempt") {
+                        streamedText = false
+                        streamedReasoning = false
+                    }
                     appendAssistant(message)
                 }
 
@@ -167,17 +179,39 @@ class HermesChatPlugin : MessageProcessingPlugin {
             }
         }
 
+        fun onDelta(kind: String, text: String) {
+            if (closed.get()) return
+            when (kind) {
+                "text" -> {
+                    closeThinking()
+                    streamedText = true
+                    pending.offer(HermesEventRenderer.text(text))
+                }
+
+                "reasoning" -> {
+                    if (!thinkingOpen) {
+                        thinkingOpen = true
+                        pending.offer(HermesEventRenderer.thinkingOpen())
+                    }
+                    streamedReasoning = true
+                    pending.offer(text)
+                }
+            }
+        }
+
         private fun appendBlock(block: JSONObject) {
             when (block.optString("type")) {
                 "text" -> {
-                    closeThinking()
                     val t = block.optString("text")
-                    if (t.isNotEmpty()) pending.offer(HermesEventRenderer.text(t))
+                    if (t.isNotEmpty() && !streamedText) {
+                        closeThinking()
+                        pending.offer(HermesEventRenderer.text(t))
+                    }
                 }
 
                 "reasoning" -> {
                     val t = block.optString("text")
-                    if (t.isNotEmpty()) thinkBuffer.append(t)
+                    if (t.isNotEmpty() && !streamedReasoning) thinkBuffer.append(t)
                 }
 
                 "tool-call" -> closeThinking()
@@ -208,7 +242,22 @@ class HermesChatPlugin : MessageProcessingPlugin {
 
         private val thinkBuffer = StringBuilder()
 
+        @Volatile
+        private var streamedText = false
+
+        @Volatile
+        private var streamedReasoning = false
+
+        @Volatile
+        private var thinkingOpen = false
+
         private fun closeThinking() {
+            if (thinkingOpen) {
+                pending.offer(HermesEventRenderer.thinkingClose())
+                thinkingOpen = false
+                thinkBuffer.setLength(0)
+                return
+            }
             if (thinkBuffer.isEmpty()) return
             pending.offer(HermesEventRenderer.thinkingOpen())
             pending.offer(thinkBuffer.toString())

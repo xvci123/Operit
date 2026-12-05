@@ -74,6 +74,25 @@ module.exports.default = module.exports;
 JS
 echo "### HERMES: require-builtin JS 替身已放入"
 
+# --- ripgrep：官方包只发 linux/darwin/win32，安卓上没有 android-arm64 ---
+# dsh-tool-fs-search 按 process.platform-arch 找 @vscode/ripgrep-<platform>-<arch>，
+# 安卓上必然解析失败（glob/grep 全报 ripgrep launch failed）。
+# linux-arm64 那份是静态 ELF，直接当 android-arm64 用。
+RGLINUX="$WORK/node_modules/@vscode/ripgrep-linux-arm64"
+if [ -d "$RGLINUX" ]; then
+  RGDST="$STAGE/dsh/node_modules/@vscode/ripgrep-android-arm64"
+  rm -rf "$RGDST"; mkdir -p "$RGDST/bin"
+  cp "$RGLINUX/bin/rg" "$RGDST/bin/rg"
+  chmod 755 "$RGDST/bin/rg"
+  cat > "$RGDST/package.json" <<'JSON'
+{"name":"@vscode/ripgrep-android-arm64","version":"1.18.0","private":true,
+ "main":"bin/rg","bin":{"rg":"bin/rg"}}
+JSON
+  echo "### HERMES: ripgrep 安卓副本已放入（$(du -h "$RGDST/bin/rg" | cut -f1)）"
+else
+  echo "### HERMES: WARN 没找到 ripgrep-linux-arm64，glob/grep 在手机上不可用"
+fi
+
 python3 "$(dirname "$0")/patch-android.py" "$STAGE"
 
 # --- 瘦身：删掉源码映射/类型声明/其它平台二进制（不影响任何运行时代码）---

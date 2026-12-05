@@ -20,6 +20,7 @@ object HermesEngine {
     private const val KEY_WAIT_STEP_MS = 2_000L
     private const val KEY_WAIT_TOTAL_MS = 60_000L
     private const val PLACEHOLDER_KEY = "sk-placeholder"
+    const val STREAM_PORT = 8789
 
     private val log = StringBuilder()
 
@@ -32,6 +33,8 @@ object HermesEngine {
     private var bridge: HermesMcpBridge? = null
 
     private var bridgePort: Int = -1
+
+    private var streamPort: Int = -1
 
     private var statusUri: Uri? = null
 
@@ -150,6 +153,7 @@ object HermesEngine {
                     } else {
                         out.parentFile?.mkdirs()
                         out.outputStream().use { o -> zis.copyTo(o) }
+                        if (e.name.endsWith("/bin/rg")) out.setExecutable(true, false)
                     }
                     zis.closeEntry()
                     e = zis.nextEntry
@@ -169,6 +173,9 @@ object HermesEngine {
         )
         File(prof, "cordis.yml").writeText("[]\n")
         val listen = if (bridgePort > 0) bridgePort else HermesMcpBridge.PORT
+        streamPort = freePort(STREAM_PORT)
+        val relay = streamPort
+        File(prof, "stream-relay.mjs").writeText(readAsset(context, "hermes/stream-relay.mjs"))
         File(prof, "cordis.patch.yml").writeText(
             "- insert:\n" +
                 "    - id: phone-tools\n" +
@@ -177,10 +184,31 @@ object HermesEngine {
                 "        transport: streamable-http\n" +
                 "        serverName: phone\n" +
                 "        url: http://127.0.0.1:" + listen + "/mcp\n" +
-                "        toolCallTimeoutMs: 60000\n"
+                "        toolCallTimeoutMs: 60000\n" +
+                "    - id: stream-relay\n" +
+                "      name: './stream-relay.mjs'\n" +
+                "      config:\n" +
+                "        port: " + relay + "\n"
         )
         File(prof, "node_modules").mkdirs()
     }
+
+    private fun readAsset(context: Context, name: String): String =
+        context.assets.open(name).use { it.readBytes().toString(Charsets.UTF_8) }
+
+    private fun freePort(preferred: Int): Int {
+        try {
+            java.net.ServerSocket(preferred).use { return it.localPort }
+        } catch (_: Throwable) {
+        }
+        return try {
+            java.net.ServerSocket(0).use { it.localPort }
+        } catch (_: Throwable) {
+            preferred
+        }
+    }
+
+    fun streamPort(): Int = streamPort
 
     private fun usableKey(k: String): Boolean {
         val t = k.trim()

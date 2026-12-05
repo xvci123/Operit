@@ -436,7 +436,7 @@ android {
         debug {
             applicationIdSuffix = ".debug"
             signingConfig = signingConfigs.getByName("debug")
-            resValue("string", "app_name", "Operit Debug")
+            resValue("string", "app_name", "Hermes")
         }
         create("clone") {
             initWith(getByName("debug"))
