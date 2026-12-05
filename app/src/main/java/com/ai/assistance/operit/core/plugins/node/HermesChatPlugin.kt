@@ -1,0 +1,177 @@
+package com.ai.assistance.operit.core.plugins.node
+
+import android.content.Context
+import com.ai.assistance.operit.core.chat.plugins.MessageProcessingController
+import com.ai.assistance.operit.core.chat.plugins.MessageProcessingExecution
+import com.ai.assistance.operit.core.chat.plugins.MessageProcessingHookParams
+import com.ai.assistance.operit.core.chat.plugins.MessageProcessingPlugin
+import com.ai.assistance.operit.util.AppLogger
+import com.ai.assistance.operit.util.stream.Stream
+import com.ai.assistance.operit.util.stream.stream
+import kotlinx.coroutines.CompletableDeferred
+import org.json.JSONObject
+import java.util.concurrent.atomic.AtomicBoolean
+
+class HermesChatPlugin : MessageProcessingPlugin {
+
+    override val id: String = "hermes-dsh-session"
+
+    override suspend fun createExecutionIfMatched(params: MessageProcessingHookParams): MessageProcessingExecution? {
+        if (!HermesSessionClient.isReady()) return null
+        val chatId = params.chatId
+        val text = params.messageContent
+        if (text.isBlank()) return null
+
+        val sessionId = HermesSessionClient.conversationKey(chatId)
+        val controller = TurnController(sessionId)
+        val done = CompletableDeferred<String>()
+
+        HermesEventRenderer.reset()
+
+        val started = HermesSessionClient.startTurn(
+            sessionId = sessionId,
+            text = text,
+            onEvent = { event -> controller.onEvent(event) },
+            onDone = { reason -> done.complete(reason) }
+        )
+        if (!started) return null
+
+        AppLogger.i(TAG, "已交给 DSHA：session=$sessionId")
+
+        val stream: Stream<String> = stream {
+            val deadline = System.currentTimeMillis() + TURN_TIMEOUT_MS
+            while (System.currentTimeMillis() < deadline) {
+                val chunk = controller.poll(200)
+                if (chunk != null) {
+                    emit(chunk)
+                    continue
+                }
+                if (done.isCompleted) break
+            }
+            while (true) {
+                val chunk = controller.poll(0) ?: break
+                emit(chunk)
+            }
+            controller.finish()
+            val reason = done.getCompleted()
+            if (reason.isNotEmpty()) emit("\n\n（$reason）")
+        }
+
+        return MessageProcessingExecution(controller, stream)
+    }
+
+    private class TurnController(private val sessionId: String) : MessageProcessingController {
+
+        private val pending = java.util.concurrent.LinkedBlockingQueue<String>()
+        private val closed = AtomicBoolean(false)
+        private val inThinking = AtomicBoolean(false)
+        private val openToolIds = java.util.Collections.synchronizedSet(HashSet<String>())
+
+        fun onEvent(event: JSONObject) {
+            if (closed.get()) return
+            val type = event.optString("type")
+            val data = event.optJSONObject("data")
+            when (type) {
+                "assistant/message", "assistant/attempt" -> {
+                    val message = data?.opt("message")
+                    appendAssistant(message)
+                }
+
+                "tool/call" -> {
+                    val callId = data?.optString("id").orEmpty().ifEmpty { data?.optString("callId").orEmpty() }
+                    val name = data?.optString("name").orEmpty()
+                    val args = data?.optJSONObject("arguments") ?: data?.optJSONObject("input")
+                    closeThinking()
+                    if (callId.isNotEmpty()) openToolIds.add(callId)
+                    pending.offer(HermesEventRenderer.toolOpen(callId, name, args))
+                }
+
+                "tool/result" -> {
+                    val callId = data?.optString("id").orEmpty().ifEmpty { data?.optString("callId").orEmpty() }
+                    val result = data?.optJSONObject("result") ?: data
+                    if (callId.isNotEmpty()) openToolIds.remove(callId)
+                    pending.offer(HermesEventRenderer.toolClose(callId, result))
+                }
+            }
+        }
+
+        private fun appendAssistant(message: Any?) {
+            when (message) {
+                is JSONObject -> {
+                    val content = message.opt("content")
+                    if (content is org.json.JSONArray) {
+                        for (i in 0 until content.length()) {
+                            val block = content.opt(i)
+                            if (block is JSONObject) appendBlock(block)
+                        }
+                    }
+                }
+
+                is org.json.JSONArray -> {
+                    for (i in 0 until message.length()) {
+                        val block = message.opt(i)
+                        if (block is JSONObject) appendBlock(block)
+                    }
+                }
+            }
+        }
+
+        private fun appendBlock(block: JSONObject) {
+            when (block.optString("type")) {
+                "text" -> {
+                    closeThinking()
+                    val t = block.optString("text")
+                    if (t.isNotEmpty()) pending.offer(HermesEventRenderer.text(t))
+                }
+
+                "reasoning" -> {
+                    if (inThinking.compareAndSet(false, true)) {
+                        pending.offer(HermesEventRenderer.thinkingOpen())
+                    }
+                    val t = block.optString("text")
+                    if (t.isNotEmpty()) pending.offer(t)
+                }
+
+                "tool-call" -> {
+                    closeThinking()
+                    val callId = block.optString("id")
+                    val name = block.optString("name")
+                    val args = parseArgs(block.opt("arguments"))
+                    if (callId.isNotEmpty()) openToolIds.add(callId)
+                    pending.offer(HermesEventRenderer.toolOpen(callId, name, args))
+                }
+            }
+        }
+
+        private fun parseArgs(raw: Any?): JSONObject? = when (raw) {
+            is JSONObject -> raw
+            is String -> runCatching { JSONObject(raw) }.getOrNull()
+            else -> null
+        }
+
+        private fun closeThinking() {
+            if (inThinking.compareAndSet(true, false)) {
+                pending.offer(HermesEventRenderer.thinkingClose())
+            }
+        }
+
+        fun poll(waitMs: Long): String? {
+            return if (waitMs <= 0) pending.poll() else pending.poll(waitMs, java.util.concurrent.TimeUnit.MILLISECONDS)
+        }
+
+        fun finish() {
+            closeThinking()
+        }
+
+        override fun cancel() {
+            if (closed.compareAndSet(false, true)) {
+                HermesSessionClient.cancelTurn(sessionId)
+            }
+        }
+    }
+
+    companion object {
+        private const val TAG = "HermesChat"
+        private const val TURN_TIMEOUT_MS = 600_000L
+    }
+}

@@ -16,7 +16,7 @@ object HermesEngine {
 
     private const val TAG = "HermesEngine"
     private const val PROFILE = "hermes"
-    private const val SESSION_TIMEOUT_MS = 180_000L
+    private const val INIT_TIMEOUT_MS = 60_000L
 
     private val log = StringBuilder()
 
@@ -256,7 +256,7 @@ object HermesEngine {
         pb.redirectErrorStream(true)
         val proc = pb.start()
         process = proc
-        val writer = proc.outputStream.bufferedWriter()
+
         val queue = java.util.concurrent.LinkedBlockingQueue<String>()
         Thread({
             try {
@@ -269,117 +269,55 @@ object HermesEngine {
             }
         }, "hermes-reader").start()
 
+        val writer = proc.outputStream.bufferedWriter()
         fun send(line: String) {
-            writer.write(line + "\n")
-            writer.flush()
+            runCatching {
+                writer.write(line)
+                writer.write("\n")
+                writer.flush()
+            }
         }
 
-        val sid = "hermes-" + System.currentTimeMillis()
+        val initParams = org.json.JSONObject().apply {
+            put("provider", "deepseek-official")
+            put("model", operitConfig(context).second)
+            put("cwd", work.absolutePath)
+            put("sessionId", "operit-init")
+        }
         send(
-            """{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"provider":"deepseek-official",""" +
-                """"model":"${operitConfig(context).second}","cwd":"${work.absolutePath}","sessionId":"$sid"}}"""
+            org.json.JSONObject().apply {
+                put("jsonrpc", "2.0")
+                put("id", 1)
+                put("method", "initialize")
+                put("params", initParams)
+            }.toString()
         )
 
-        val deadline = System.currentTimeMillis() + SESSION_TIMEOUT_MS
-        var gotInit = false
-        var prompted = false
-        var idle = false
-        var lastEventAt = System.currentTimeMillis()
-        val reply = StringBuilder()
-        var toolCalls = 0
-        val names = ArrayList<String>()
-        val raw = StringBuilder()
+        val deadline = System.currentTimeMillis() + INIT_TIMEOUT_MS
         while (System.currentTimeMillis() < deadline) {
             val line = try {
-                queue.poll(500, java.util.concurrent.TimeUnit.MILLISECONDS)
+                queue.poll(300, java.util.concurrent.TimeUnit.MILLISECONDS)
             } catch (_: InterruptedException) {
                 null
             } ?: continue
             if (line == "__EOF__") {
-                note(context, "引擎 stdout 结束")
+                note(context, "引擎 stdout 结束（握手阶段）")
                 return
             }
             if (line.isBlank()) continue
-            if (raw.length < 12000) raw.append(line.take(900)).append('\n')
-
-            val obj = try {
-                org.json.JSONObject(line)
-            } catch (_: Throwable) {
-                null
-            }
-            if (obj == null) continue
-            val method = obj.optString("method")
-            if (method.isEmpty()) {
-                if (!gotInit && obj.optInt("id", -1) == 1) {
-                    gotInit = true
-                    note(context, "握手成功")
-                    val promptJson = org.json.JSONObject().apply {
-                        put("jsonrpc", "2.0")
-                        put("id", 2)
-                        put("method", "session/prompt")
-                        put(
-                            "params",
-                            org.json.JSONObject().apply {
-                                put("sessionId", sid)
-                                put(
-                                    "contentBlocks",
-                                    org.json.JSONArray().put(
-                                        org.json.JSONObject().apply {
-                                            put("type", "text")
-                                            put("text", askText())
-                                        }
-                                    )
-                                )
-                            }
-                        )
-                    }
-                    send(promptJson.toString())
-                    note(context, "提问：" + askText().take(200))
-                    )
-                    prompted = true
-                    lastEventAt = System.currentTimeMillis()
+            val obj = runCatching { org.json.JSONObject(line) }.getOrNull() ?: continue
+            if (obj.optInt("id", -1) == 1) {
+                if (obj.has("error")) {
+                    note(context, "握手失败：" + obj.optJSONObject("error")?.optString("message").orEmpty())
+                    return
                 }
-                continue
+                note(context, "握手成功")
+                HermesSessionClient.attach(proc)
+                note(context, "会话通道已就绪（等待界面提问）")
+                return
             }
-            val params = obj.optJSONObject("params")
-            when (method) {
-                "session.event" -> {
-                    lastEventAt = System.currentTimeMillis()
-                    val ev = params?.optJSONObject("event")
-                    if (ev != null) {
-                        when (val type = ev.optString("type")) {
-                            "tool/call" -> {
-                                toolCalls++
-                                val name = ev.optJSONObject("data")?.optString("name").orEmpty()
-                                if (name.isNotEmpty()) names.add(name)
-                            }
-
-                            "assistant/message" -> collectText(ev.optJSONObject("data")?.opt("message"), reply)
-                            "assistant/attempt" -> collectText(ev.optJSONObject("data")?.opt("message"), reply)
-                        }
-                    }
-                }
-
-                "session.status" -> {
-                    lastEventAt = System.currentTimeMillis()
-                    val st = params?.optString("status").orEmpty()
-                    if (prompted && (st == "idle" || st == "ready")) idle = true
-                }
-            }
-            if (prompted && idle && System.currentTimeMillis() - lastEventAt > 1200) break
-            if (prompted && System.currentTimeMillis() - lastEventAt > 25000) break
         }
-
-        val text = reply.toString().trim()
-        if (!gotInit) note(context, "会话超时：" + (SESSION_TIMEOUT_MS / 1000) + " 秒内没收到握手回应")
-        if (gotInit && !prompted) note(context, "已握手但没发出提问")
-        if (names.isNotEmpty()) note(context, "调用链：" + names.joinToString(" -> "))
-        note(
-            context,
-            "会话结束：工具调用 $toolCalls 次；回答=" + (if (text.isEmpty()) "（空）" else text.take(800))
-        )
-        note(context, "原始报文：\n" + raw)
-        note(context, "引擎进程存活=" + proc.isAlive)
+        note(context, "握手超时：" + (INIT_TIMEOUT_MS / 1000) + " 秒内没收到回应")
     }
 
     fun note(context: Context, line: String) {
@@ -388,45 +326,6 @@ object HermesEngine {
         synchronized(log) {
             log.append(SimpleDateFormat("HH:mm:ss", Locale.US).format(Date())).append("  ").append(line).append('\n')
             writeStatus(context)
-        }
-    }
-
-    private fun askText(): String {
-        val fallback = "先列出 operit 服务器提供的手机侧工具，然后挑一个只读的调用一次，把真实结果告诉我。" +
-            "注意：读写文件请用你自己的 read/write 工具，不要用 operit 的文件类工具（那套依赖 Shizuku，当前不可用）。"
-        val cands = listOf(
-            File(android.os.Environment.getExternalStorageDirectory(), "Download/Hermes/hermes-ask.txt"),
-            File("/storage/emulated/0/Download/Hermes/hermes-ask.txt")
-        )
-        for (f in cands) {
-            try {
-                if (f.isFile) {
-                    val t = f.readText().trim()
-                    if (t.isNotEmpty()) return t
-                }
-            } catch (_: Throwable) {
-            }
-        }
-        return fallback
-    }
-
-    private fun collectText(node: Any?, out: StringBuilder) {
-        when (node) {
-            is org.json.JSONArray -> for (i in 0 until node.length()) collectText(node.opt(i), out)
-            is org.json.JSONObject -> {
-                val type = node.optString("type")
-                if (type == "text" || type == "markdown") {
-                    val t = node.optString("text")
-                    if (t.isNotEmpty()) out.append(t)
-                } else if (type != "reasoning") {
-                    val keys = node.keys()
-                    while (keys.hasNext()) {
-                        val k = keys.next()
-                        if (k == "text") continue
-                        collectText(node.opt(k), out)
-                    }
-                }
-            }
         }
     }
 
