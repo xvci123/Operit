@@ -54,9 +54,13 @@ object HermesEngine {
             note(app, "MCP 端口 " + bridgePort)
             ensureProfile(app)
             var key = apiKey(app)
-            var waited = 0
+            var waited = 0L
+            var announced = false
             while (key == PLACEHOLDER_KEY && waited < KEY_WAIT_TOTAL_MS) {
-                if (waited == 0) note(app, "等待 Operit 模型配置加载…")
+                if (!announced) {
+                    note(app, "等待 Operit 模型配置加载…")
+                    announced = true
+                }
                 Thread.sleep(KEY_WAIT_STEP_MS)
                 waited += KEY_WAIT_STEP_MS
                 key = apiKey(app)
