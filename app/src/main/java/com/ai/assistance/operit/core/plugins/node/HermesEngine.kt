@@ -56,7 +56,7 @@ object HermesEngine {
             var key = apiKey(app)
             var waited = 0L
             var announced = false
-            while (key == PLACEHOLDER_KEY && waited < KEY_WAIT_TOTAL_MS) {
+            while (!usableKey(key) && waited < KEY_WAIT_TOTAL_MS) {
                 if (!announced) {
                     note(app, "等待 Operit 模型配置加载…")
                     announced = true
@@ -65,12 +65,12 @@ object HermesEngine {
                 waited += KEY_WAIT_STEP_MS
                 key = apiKey(app)
             }
-            if (key == PLACEHOLDER_KEY) {
-                note(app, "等不到密钥，引擎先不启动（配置好后重开 App 即可）")
+            if (!usableKey(key)) {
+                note(app, "等不到可用密钥（读到长度 " + key.length + "），引擎先不启动（配置好后重开 App 即可）")
                 booted = false
                 return
             }
-            runSession(app, libDir)
+            runSession(app, libDir, key)
         } catch (t: Throwable) {
             note(app, "引擎异常：" + t.javaClass.simpleName + " / " + (t.message ?: ""))
             AppLogger.e(TAG, "引擎异常", t)
@@ -182,6 +182,14 @@ object HermesEngine {
         File(prof, "node_modules").mkdirs()
     }
 
+    private fun usableKey(k: String): Boolean {
+        val t = k.trim()
+        if (t.length < 20) return false
+        if (t == PLACEHOLDER_KEY) return false
+        if (t.startsWith("sk-placeholder")) return false
+        return true
+    }
+
     private fun operitConfig(context: Context): Pair<String, String> {
         try {
             val mgr = ModelConfigManager(context)
@@ -213,25 +221,35 @@ object HermesEngine {
             }
             for (m in re.findAll(text)) {
                 val v = m.groupValues[1].trim()
-                if (v.startsWith("sk-") && v.length > 20) return v
+                if (usableKey(v)) return v
             }
         }
         return ""
     }
 
+    @Volatile
+    private var keySource: String = "无"
+
     private fun apiKey(context: Context): String {
-        val fromOperit = operitConfig(context).first
-        if (fromOperit.isNotEmpty()) return fromOperit
         val cands = ArrayList<File>()
+        cands.add(File(android.os.Environment.getExternalStorageDirectory(), "Download/Hermes/hermes-key.txt"))
         context.getExternalFilesDir(null)?.let { cands.add(File(it, "hermes-key.txt")) }
         cands.add(File(context.filesDir, "hermes-key.txt"))
         for (f in cands) {
             try {
                 if (!f.exists()) continue
                 val k = f.readText().trim().lines().firstOrNull().orEmpty().trim()
-                if (k.isNotEmpty()) return k
+                if (usableKey(k)) {
+                    keySource = "文件 " + f.parentFile?.name + "/" + f.name
+                    return k
+                }
             } catch (_: Throwable) {
             }
+        }
+        val fromOperit = operitConfig(context).first
+        if (usableKey(fromOperit)) {
+            keySource = "Operit 配置"
+            return fromOperit
         }
         return "sk-placeholder"
     }
@@ -255,7 +273,7 @@ object HermesEngine {
         env["DSH_PERMISSION_MODE"] = "danger-full-access"
     }
 
-    private fun runSession(context: Context, libDir: File) {
+    private fun runSession(context: Context, libDir: File, key: String) {
         val exe = File(context.applicationInfo.nativeLibraryDir, "libnodebin.so")
         if (!exe.exists()) {
             note(context, "找不到 node 可执行文件：" + exe.absolutePath)
@@ -266,8 +284,11 @@ object HermesEngine {
         val work = File(context.filesDir, "hermes/workspace").apply { mkdirs() }
         ensureProfile(context)
 
-        val key = apiKey(context)
-        note(context, "密钥：" + if (key.startsWith("sk-") && key != "sk-placeholder") "已读到" else "占位符（无法真正对话）")
+        note(
+            context,
+            "密钥：" + if (usableKey(key)) "已读到（来源 " + keySource + "，长度 " + key.length + "）"
+            else "读不到（来源 " + keySource + "，长度 " + key.length + "）"
+        )
 
         val pb = ProcessBuilder(exe.absolutePath, "--expose-internals", bin.absolutePath, "--profile", PROFILE)
         pb.directory(root)
