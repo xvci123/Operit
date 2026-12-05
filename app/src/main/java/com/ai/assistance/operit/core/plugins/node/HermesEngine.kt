@@ -17,6 +17,9 @@ object HermesEngine {
     private const val TAG = "HermesEngine"
     private const val PROFILE = "hermes"
     private const val INIT_TIMEOUT_MS = 60_000L
+    private const val KEY_WAIT_STEP_MS = 2_000L
+    private const val KEY_WAIT_TOTAL_MS = 60_000L
+    private const val PLACEHOLDER_KEY = "sk-placeholder"
 
     private val log = StringBuilder()
 
@@ -50,6 +53,19 @@ object HermesEngine {
             bridgePort = bridge?.start() ?: -1
             note(app, "MCP 端口 " + bridgePort)
             ensureProfile(app)
+            var key = apiKey(app)
+            var waited = 0
+            while (key == PLACEHOLDER_KEY && waited < KEY_WAIT_TOTAL_MS) {
+                if (waited == 0) note(app, "等待 Operit 模型配置加载…")
+                Thread.sleep(KEY_WAIT_STEP_MS)
+                waited += KEY_WAIT_STEP_MS
+                key = apiKey(app)
+            }
+            if (key == PLACEHOLDER_KEY) {
+                note(app, "等不到密钥，引擎先不启动（配置好后重开 App 即可）")
+                booted = false
+                return
+            }
             runSession(app, libDir)
         } catch (t: Throwable) {
             note(app, "引擎异常：" + t.javaClass.simpleName + " / " + (t.message ?: ""))

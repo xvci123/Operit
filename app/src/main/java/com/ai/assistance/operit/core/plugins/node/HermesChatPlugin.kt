@@ -17,7 +17,14 @@ class HermesChatPlugin : MessageProcessingPlugin {
     override val id: String = "hermes-dsh-session"
 
     override suspend fun createExecutionIfMatched(params: MessageProcessingHookParams): MessageProcessingExecution? {
-        if (!HermesSessionClient.isReady()) return null
+        if (!HermesSessionClient.isReady()) {
+            if (HermesEngine.isRunning()) {
+                params.onNonFatalError("DSHA 引擎还在启动，请稍后再试")
+            } else {
+                params.onNonFatalError("DSHA 引擎未运行，本次由 Operit 原有模型回答")
+            }
+            return null
+        }
         val chatId = params.chatId
         val text = params.messageContent
         if (text.isBlank()) return null
@@ -75,9 +82,27 @@ class HermesChatPlugin : MessageProcessingPlugin {
             when (type) {
                 "turn/end" -> {
                     turnEnded = true
-                    val reason = data?.optJSONObject("reason")?.optString("kind").orEmpty()
-                    if (reason.isNotEmpty() && reason != "completed") {
-                        pending.offer("\n（回合结束：$reason）")
+                    val reasonObj = data?.optJSONObject("reason")
+                    val kind = reasonObj?.optString("kind").orEmpty()
+                    if (kind.isNotEmpty() && kind != "completed") {
+                        val detail = reasonObj?.optString("message").orEmpty()
+                            .ifEmpty { reasonObj?.optString("error").orEmpty() }
+                            .ifEmpty { reasonObj?.opt("cause")?.toString().orEmpty() }
+                        val tip = when (kind) {
+                            "error" -> "模型请求失败" + if (detail.isNotEmpty()) "：$detail" else "（可能是密钥或网络问题）"
+                            "aborted" -> "已中止"
+                            "max-tokens" -> "输出超出长度上限"
+                            else -> "回合结束：$kind"
+                        }
+                        pending.offer("\n\n（$tip）")
+                    }
+                }
+
+                "llm/retry" -> {
+                    val retry = data?.optInt("retry", 0) ?: 0
+                    val max = data?.optInt("maxRetries", 0) ?: 0
+                    if (retry > 0 && max > 0) {
+                        pending.offer("\n（模型请求重试 $retry/$max）")
                     }
                 }
 
