@@ -44,6 +44,31 @@ object HermesEngine {
 
     fun isRunning(): Boolean = process?.isAlive == true
 
+    /**
+     * 重启引擎，让插件开关和配置改动生效。
+     * 旧进程先杀掉，等它真的退出再重新 boot。
+     */
+    fun restart(context: Context) {
+        val app = context.applicationContext
+        Thread({
+            runCatching {
+                note(app, "== 重启引擎 ==")
+                process?.destroy()
+                var n = 0
+                while (process?.isAlive == true && n < 50) {
+                    Thread.sleep(100)
+                    n++
+                }
+                if (process?.isAlive == true) process?.destroyForcibly()
+                runCatching { HermesSessionClient.detach() }
+                process = null
+                booted = false
+                Thread.sleep(300)
+                boot(app)
+            }.onFailure { note(app, "重启失败：" + it.javaClass.simpleName) }
+        }, "hermes-engine-restart").start()
+    }
+
     fun boot(context: Context) {
         if (booted) return
         booted = true
@@ -176,6 +201,7 @@ object HermesEngine {
         streamPort = freePort(STREAM_PORT)
         val relay = streamPort
         File(prof, "stream-relay.mjs").writeText(readAsset(context, "hermes/stream-relay.mjs"))
+        val userPlugins = installUserPlugins(context, prof)
         File(prof, "cordis.patch.yml").writeText(
             "- insert:\n" +
                 "    - id: phone-tools\n" +
@@ -188,9 +214,38 @@ object HermesEngine {
                 "    - id: stream-relay\n" +
                 "      name: './stream-relay.mjs'\n" +
                 "      config:\n" +
-                "        port: " + relay + "\n"
+                "        port: " + relay + "\n" +
+                userPlugins
         )
         File(prof, "node_modules").mkdirs()
+    }
+
+    /** 把用户启用的插件复制进 profile/node_modules，并返回 patch 条目。 */
+    private fun installUserPlugins(context: Context, prof: File): String {
+        val all = HermesPluginStore.list(context)
+        if (all.isEmpty()) return ""
+        val nm = File(prof, "node_modules")
+        val sb = StringBuilder()
+        var ok = 0
+        for (p in all) {
+            if (!p.enabled) {
+                runCatching { File(nm, p.name).deleteRecursively() }
+                continue
+            }
+            val dst = File(nm, p.name)
+            runCatching {
+                dst.deleteRecursively()
+                p.dir.copyRecursively(dst, overwrite = true)
+            }.onFailure {
+                note(context, "插件 ${p.name} 复制失败：" + it.javaClass.simpleName)
+                return@onFailure
+            }
+            sb.append("    - id: user-").append(p.name).append("\n")
+            sb.append("      name: '").append(p.name).append("'\n")
+            ok++
+        }
+        note(context, if (ok > 0) "已装载 $ok 个用户插件（共 ${all.size} 个）" else "没有启用的用户插件")
+        return sb.toString()
     }
 
     private fun readAsset(context: Context, name: String): String =

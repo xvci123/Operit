@@ -1,0 +1,7 @@
+{
+  "name": "hermes-hello",
+  "version": "1.0.0",
+  "description": "示例插件：让 AI 学会打招呼",
+  "type": "module",
+  "main": "index.mjs"
+}

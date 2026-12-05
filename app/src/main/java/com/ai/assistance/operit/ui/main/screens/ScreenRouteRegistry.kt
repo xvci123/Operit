@@ -134,6 +134,14 @@ object ScreenRouteRegistry {
                 order = 30
             ),
             hostEntryDefinition(
+                entryId = "main.hermes_plugins",
+                screen = Screen.HermesPlugins,
+                surface = NavigationSurface.MAIN_SIDEBAR_TOOLS,
+                launchNavItem = NavItem.HermesPlugins,
+                icon = NavItem.HermesPlugins.icon,
+                order = 5
+            ),
+            hostEntryDefinition(
                 entryId = "main.packages",
                 screen = Screen.Packages,
                 surface = NavigationSurface.MAIN_SIDEBAR_TOOLS,

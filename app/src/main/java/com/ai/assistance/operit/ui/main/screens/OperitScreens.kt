@@ -15,6 +15,10 @@ import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -183,6 +187,44 @@ sealed class Screen(
                 onGestureConsumed: (Boolean) -> Unit
         ) {
             MemoryScreen()
+        }
+    }
+
+    data object HermesPlugins : Screen(navItem = NavItem.HermesPlugins) {
+        @Composable
+        override fun Content(
+                navController: NavController,
+                navigateTo: ScreenNavigationHandler,
+                onGoBack: () -> Unit,
+                hasBackgroundImage: Boolean,
+                onLoading: (Boolean) -> Unit,
+                onError: (String) -> Unit,
+                onGestureConsumed: (Boolean) -> Unit
+        ) {
+            val context = LocalContext.current
+            var plugins by remember {
+                mutableStateOf(com.ai.assistance.operit.core.plugins.node.HermesPluginStore.list(context))
+            }
+            val running = com.ai.assistance.operit.core.plugins.node.HermesEngine.isRunning()
+
+            com.ai.assistance.operit.ui.hermes.HermesPluginScreen(
+                    plugins = plugins,
+                    engineRunning = running,
+                    onToggle = { name, on ->
+                        com.ai.assistance.operit.core.plugins.node.HermesPluginStore.setEnabled(
+                                context,
+                                name,
+                                on
+                        )
+                        plugins =
+                                com.ai.assistance.operit.core.plugins.node.HermesPluginStore.list(
+                                        context
+                                )
+                    },
+                    onRestart = {
+                        com.ai.assistance.operit.core.plugins.node.HermesEngine.restart(context)
+                    }
+            )
         }
     }
 
