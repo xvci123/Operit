@@ -29,9 +29,8 @@ object HermesEventRenderer {
         return sb.toString()
     }
 
-    fun toolClose(callId: String, result: JSONObject?): String {
+    fun toolResultText(callId: String, text: String): String {
         val name = toolCallIds.remove(callId) ?: "tool"
-        val text = extractResultText(result)
         val sb = StringBuilder()
         sb.append("\n<tool_result name=\"").append(escape(name)).append("\">\n")
         sb.append(escape(text))
@@ -44,26 +43,6 @@ object HermesEventRenderer {
     fun thinkingClose(): String = "\n</think>\n"
 
     fun text(value: String): String = value
-
-    private fun extractResultText(result: JSONObject?): String {
-        if (result == null) return ""
-        val content = result.opt("content")
-        if (content is JSONArray) {
-            val sb = StringBuilder()
-            for (i in 0 until content.length()) {
-                val item = content.opt(i)
-                if (item is JSONObject && item.optString("type") == "text") {
-                    sb.append(item.optString("text"))
-                }
-            }
-            if (sb.isNotEmpty()) return sb.toString()
-        }
-        val direct = result.optString("text")
-        if (direct.isNotEmpty()) return direct
-        val isError = result.optBoolean("isError", false)
-        val body = result.toString()
-        return if (isError) "出错：$body" else body
-    }
 
     private fun valueText(v: Any?): String = when (v) {
         null, JSONObject.NULL -> ""

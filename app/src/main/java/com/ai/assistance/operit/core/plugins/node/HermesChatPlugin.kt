@@ -47,6 +47,7 @@ class HermesChatPlugin : MessageProcessingPlugin {
                     continue
                 }
                 if (done.isCompleted) break
+                if (controller.isQuiet()) break
             }
             while (true) {
                 val chunk = controller.poll(0) ?: break
@@ -72,25 +73,31 @@ class HermesChatPlugin : MessageProcessingPlugin {
             val type = event.optString("type")
             val data = event.optJSONObject("data")
             when (type) {
+                "step/start" -> sawStepStart = true
+
+                "step/end" -> if (sawStepStart) lastStepEndAt = System.currentTimeMillis()
+
                 "assistant/message", "assistant/attempt" -> {
                     val message = data?.opt("message")
                     appendAssistant(message)
                 }
 
                 "tool/call" -> {
-                    val callId = data?.optString("id").orEmpty().ifEmpty { data?.optString("callId").orEmpty() }
+                    val callId = data?.optString("callId").orEmpty()
                     val name = data?.optString("name").orEmpty()
-                    val args = data?.optJSONObject("arguments") ?: data?.optJSONObject("input")
+                    val args = parseArgs(data?.opt("arguments"))
                     closeThinking()
                     if (callId.isNotEmpty()) openToolIds.add(callId)
                     pending.offer(HermesEventRenderer.toolOpen(callId, name, args))
                 }
 
                 "tool/result" -> {
-                    val callId = data?.optString("id").orEmpty().ifEmpty { data?.optString("callId").orEmpty() }
-                    val result = data?.optJSONObject("result") ?: data
+                    val callId = data?.optString("toolCallId").orEmpty()
+                        .ifEmpty { data?.optString("callId").orEmpty() }
+                    val message = data?.optJSONObject("message")
+                    val text = extractToolText(message)
                     if (callId.isNotEmpty()) openToolIds.remove(callId)
-                    pending.offer(HermesEventRenderer.toolClose(callId, result))
+                    pending.offer(HermesEventRenderer.toolResultText(callId, text))
                 }
             }
         }
@@ -134,7 +141,7 @@ class HermesChatPlugin : MessageProcessingPlugin {
 
                 "tool-call" -> {
                     closeThinking()
-                    val callId = block.optString("id")
+                    val callId = block.optString("callId").ifEmpty { block.optString("id") }
                     val name = block.optString("name")
                     val args = parseArgs(block.opt("arguments"))
                     if (callId.isNotEmpty()) openToolIds.add(callId)
@@ -149,6 +156,22 @@ class HermesChatPlugin : MessageProcessingPlugin {
             else -> null
         }
 
+        private fun extractToolText(message: JSONObject?): String {
+            if (message == null) return ""
+            val content = message.opt("content")
+            if (content is org.json.JSONArray) {
+                val sb = StringBuilder()
+                for (i in 0 until content.length()) {
+                    val block = content.opt(i)
+                    if (block is JSONObject && block.optString("type") == "text") {
+                        sb.append(block.optString("text"))
+                    }
+                }
+                return sb.toString()
+            }
+            return message.optString("text")
+        }
+
         private fun closeThinking() {
             if (inThinking.compareAndSet(true, false)) {
                 pending.offer(HermesEventRenderer.thinkingClose())
@@ -161,6 +184,20 @@ class HermesChatPlugin : MessageProcessingPlugin {
 
         fun finish() {
             closeThinking()
+        }
+
+        private val quietMs = 4_000L
+
+        @Volatile
+        private var lastStepEndAt = 0L
+
+        @Volatile
+        private var sawStepStart = false
+
+        fun isQuiet(): Boolean {
+            val ended = lastStepEndAt
+            if (ended == 0L) return false
+            return System.currentTimeMillis() - ended > quietMs
         }
 
         override fun cancel() {
