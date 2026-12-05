@@ -287,6 +287,7 @@ object HermesEngine {
         var lastEventAt = System.currentTimeMillis()
         val reply = StringBuilder()
         var toolCalls = 0
+        val names = ArrayList<String>()
         val raw = StringBuilder()
         while (System.currentTimeMillis() < deadline) {
             val line = try {
@@ -346,9 +347,16 @@ object HermesEngine {
                     lastEventAt = System.currentTimeMillis()
                     val ev = params?.optJSONObject("event")
                     if (ev != null) {
-                        val type = ev.optString("type")
-                        if (type.contains("tool")) toolCalls++
-                        collectText(ev, reply)
+                        when (val type = ev.optString("type")) {
+                            "tool/call" -> {
+                                toolCalls++
+                                val name = ev.optJSONObject("data")?.optString("name").orEmpty()
+                                if (name.isNotEmpty()) names.add(name)
+                            }
+
+                            "assistant/message" -> collectText(ev.optJSONObject("data")?.opt("message"), reply)
+                            "assistant/attempt" -> collectText(ev.optJSONObject("data")?.opt("message"), reply)
+                        }
                     }
                 }
 
@@ -365,9 +373,10 @@ object HermesEngine {
         val text = reply.toString().trim()
         if (!gotInit) note(context, "会话超时：" + (SESSION_TIMEOUT_MS / 1000) + " 秒内没收到握手回应")
         if (gotInit && !prompted) note(context, "已握手但没发出提问")
+        if (names.isNotEmpty()) note(context, "调用链：" + names.joinToString(" -> "))
         note(
             context,
-            "会话结束：工具调用 $toolCalls 次；回答=" + (if (text.isEmpty()) "（空）" else text.take(600))
+            "会话结束：工具调用 $toolCalls 次；回答=" + (if (text.isEmpty()) "（空）" else text.take(800))
         )
         note(context, "原始报文：\n" + raw)
         note(context, "引擎进程存活=" + proc.isAlive)
@@ -383,7 +392,8 @@ object HermesEngine {
     }
 
     private fun askText(): String {
-        val fallback = "先列出 operit 服务器提供的手机侧工具，然后挑一个只读的调用一次，把真实结果告诉我。"
+        val fallback = "先列出 operit 服务器提供的手机侧工具，然后挑一个只读的调用一次，把真实结果告诉我。" +
+            "注意：读写文件请用你自己的 read/write 工具，不要用 operit 的文件类工具（那套依赖 Shizuku，当前不可用）。"
         val cands = listOf(
             File(android.os.Environment.getExternalStorageDirectory(), "Download/Hermes/hermes-ask.txt"),
             File("/storage/emulated/0/Download/Hermes/hermes-ask.txt")
