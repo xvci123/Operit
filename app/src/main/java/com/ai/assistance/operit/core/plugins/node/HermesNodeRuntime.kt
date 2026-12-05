@@ -12,6 +12,7 @@ object HermesNodeRuntime {
     fun status(): String = HermesEngine.statusText()
 
     fun startAsync(context: Context) {
+        runCatching { HermesService.start(context) }
         if (started) return
         started = true
         val app = context.applicationContext

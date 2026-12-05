@@ -47,14 +47,28 @@ class HermesChatPlugin : MessageProcessingPlugin {
 
         val stream: Stream<String> = stream {
             val deadline = System.currentTimeMillis() + TURN_TIMEOUT_MS
+            var lastActivity = System.currentTimeMillis()
+            var killed = false
             while (System.currentTimeMillis() < deadline) {
                 val chunk = controller.poll(200)
                 if (chunk != null) {
                     emit(chunk)
+                    lastActivity = System.currentTimeMillis()
                     continue
                 }
                 if (done.isCompleted) break
                 if (controller.isTurnEnded()) break
+                if (!HermesEngine.isRunning() || !HermesSessionClient.isReady()) {
+                    killed = true
+                    break
+                }
+                if (System.currentTimeMillis() - lastActivity > IDLE_TIMEOUT_MS) {
+                    killed = true
+                    break
+                }
+            }
+            if (killed) {
+                emit("\n\n（连接已中断：DSHA 引擎被系统终止或长时间无响应）")
             }
             while (true) {
                 val chunk = controller.poll(0) ?: break
@@ -225,5 +239,6 @@ class HermesChatPlugin : MessageProcessingPlugin {
     companion object {
         private const val TAG = "HermesChat"
         private const val TURN_TIMEOUT_MS = 600_000L
+        private const val IDLE_TIMEOUT_MS = 120_000L
     }
 }

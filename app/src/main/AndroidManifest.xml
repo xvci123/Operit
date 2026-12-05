@@ -318,6 +318,12 @@
             android:excludeFromRecents="true"
             android:exported="false" />
         
+        <service
+            android:name=".core.plugins.node.HermesService"
+            android:enabled="true"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
+
         <!-- Floating Chat Service -->
         <service
             android:name=".services.FloatingChatService"
