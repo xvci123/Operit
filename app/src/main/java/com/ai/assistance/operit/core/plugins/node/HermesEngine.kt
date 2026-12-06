@@ -233,12 +233,13 @@ object HermesEngine {
                 continue
             }
             val dst = File(nm, p.name)
-            runCatching {
+            val copied = runCatching {
                 dst.deleteRecursively()
                 p.dir.copyRecursively(dst, overwrite = true)
-            }.onFailure {
-                note(context, "插件 ${p.name} 复制失败：" + it.javaClass.simpleName)
-                return@onFailure
+            }.isSuccess
+            if (!copied) {
+                note(context, "插件 " + p.name + " 复制失败，跳过")
+                continue
             }
             sb.append("    - id: user-").append(p.name).append("\n")
             sb.append("      name: '").append(p.name).append("'\n")

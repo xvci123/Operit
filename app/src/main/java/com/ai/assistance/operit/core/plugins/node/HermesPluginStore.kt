@@ -100,7 +100,7 @@ object HermesPluginStore {
                 author = author,
                 entry = entry.name,
                 enabled = name !in disabled,
-                sizeBytes = dir.walkTopDown().filter { it.isFile }.sumOf { it.length() }
+                sizeBytes = d.walkTopDown().filter { it.isFile }.sumOf { it.length() }
             )
         }.sortedBy { it.name }
     }
