@@ -1005,4 +1005,27 @@ val hermesFetchNodeExe by tasks.registering {
 }
 
 tasks.matching { it.name == "preBuild" }.configureEach { dependsOn(hermesFetchLibnode) }
+val hermesPruneAssets by tasks.registering {
+    description = "删掉 Hermes 用不到的大件资源（打包前清理，省安装包体积）"
+    doLast {
+        val assets = File(projectDir, "src/main/assets")
+        var freed = 0L
+        var count = 0
+        fun drop(f: File) {
+            if (!f.isFile) return
+            val n = f.length()
+            if (f.delete()) { freed += n; count++ }
+        }
+        assets.listFiles()?.forEach { f ->
+            if (f.isFile && f.name.startsWith("ubuntu-noble") && f.name.endsWith(".tar.xz")) drop(f)
+        }
+        drop(File(assets, "subpack/android.apk"))
+        drop(File(assets, "subpack/windows.zip"))
+        drop(File(assets, "packages/apktool.toolpkg"))
+        drop(File(assets, "desktop.apk"))
+        println("### HERMES: 清理大件 " + count + " 个，省下 " + (freed / 1048576) + " MB")
+    }
+}
+
 tasks.matching { it.name == "preBuild" }.configureEach { dependsOn(hermesFetchNodeExe, hermesPackDsh) }
+tasks.matching { it.name == "preBuild" }.configureEach { dependsOn(hermesPruneAssets) }
