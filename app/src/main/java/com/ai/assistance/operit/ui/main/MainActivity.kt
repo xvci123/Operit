@@ -243,7 +243,7 @@ class MainActivity : ComponentActivity() {
             HermesOnboardingStore.markDone(this)
         }
         hermesOnboardingFinished = HermesOnboardingStore.isDone(this) || alreadyConfigured
-        hermesWelcomeSeen = hermesOnboardingFinished
+        hermesWelcomeSeen = HermesOnboardingStore.isWelcomeSeen(this)
         setAppContent()
 
         lifecycleScope.launch {
@@ -703,7 +703,10 @@ class MainActivity : ComponentActivity() {
                 Box(modifier = Modifier.onPlaced { hermesAppDrawn = true }) {
                         if (!hermesWelcomeSeen) {
                             com.ai.assistance.operit.ui.hermes.HermesWelcomeScreen(
-                                    onStart = { hermesWelcomeSeen = true }
+                                    onStart = {
+                                        HermesOnboardingStore.markWelcomeSeen(this@MainActivity)
+                                        hermesWelcomeSeen = true
+                                    }
                             )
                         }
                         // 检查是否需要显示用户协议

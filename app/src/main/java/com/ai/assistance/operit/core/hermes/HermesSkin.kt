@@ -33,13 +33,13 @@ object HermesSkin {
     const val CHAT_DARK = true
 
     // DSHA 式深灰分层：底 #15171B、卡片 #1E2127、次级卡 #282C34、描边 #3A3F4A
-    const val BG = 0xFF15171B.toInt()
-    const val SURFACE = 0xFF1E2127.toInt()
-    const val PRIMARY = 0xFF4C8DFF.toInt()
-    const val PRIMARY_DEEP = 0xFF1E3A6E.toInt()
-    const val ACCENT = 0xFF7BD3FF.toInt()
-    const val TEXT = 0xFFF0F2F6.toInt()
-    const val TEXT_SECONDARY = 0xFFA6ACB8.toInt()
+    const val BG = 0xFF0B0C0E.toInt()
+    const val SURFACE = 0xFF111316.toInt()
+    const val PRIMARY = 0xFF4D8DFF.toInt()
+    const val PRIMARY_DEEP = 0xFF132038.toInt()
+    const val ACCENT = 0xFF7FB0FF.toInt()
+    const val TEXT = 0xFFECEEF2.toInt()
+    const val TEXT_SECONDARY = 0xFFA2A8B2.toInt()
     const val DANGER = 0xFFE5534B.toInt()
     const val SUCCESS = 0xFF4CB782.toInt()
 
@@ -50,7 +50,7 @@ object HermesSkin {
      * v1 = 最初的黑蓝（#070A12 / #4C8DFF）；v2 = 对齐 Operit2 的 #0D0E10 / #3B82F6。
      * v3 = DSHA 深灰分层（#15171B / #4C8DFF）。
      */
-    private const val SEED_VERSION = 3
+    private const val SEED_VERSION = 4
 
     private fun marker(context: Context): File =
             File(File(context.filesDir, "hermes"), "skin_seeded_v$SEED_VERSION")

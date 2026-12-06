@@ -9,6 +9,20 @@ import android.content.Context
 object HermesOnboardingStore {
     private const val PREFS = "hermes_onboarding"
     private const val KEY_DONE = "done"
+    private const val KEY_WELCOME = "welcome_v1"
+
+    fun isWelcomeSeen(context: Context): Boolean =
+        context.applicationContext
+            .getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .getBoolean(KEY_WELCOME, false)
+
+    fun markWelcomeSeen(context: Context) {
+        context.applicationContext
+            .getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean(KEY_WELCOME, true)
+            .apply()
+    }
 
     fun isDone(context: Context): Boolean =
         context.applicationContext
