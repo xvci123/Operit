@@ -88,6 +88,8 @@ class MainActivity : ComponentActivity() {
     private var hermesBootReady by mutableStateOf(false)
     /** 协议/配置完成前不播放“飞向聊天页左上角”，避免承诺一个尚不存在的目的地。 */
     private var hermesOnboardingFinished by mutableStateOf(false)
+    /** Hermes：开屏欢迎页是否已看过（只在新装首次启动出现一次）。 */
+    private var hermesWelcomeSeen by mutableStateOf(false)
     /** Hermes：鲸鱼已落到左上角图标位置 —— 这时才开始组合 App 树，做 300ms 交接。 */
     private var hermesSplashLanded by mutableStateOf(false)
     /**
@@ -241,6 +243,7 @@ class MainActivity : ComponentActivity() {
             HermesOnboardingStore.markDone(this)
         }
         hermesOnboardingFinished = HermesOnboardingStore.isDone(this) || alreadyConfigured
+        hermesWelcomeSeen = hermesOnboardingFinished
         setAppContent()
 
         lifecycleScope.launch {
@@ -698,8 +701,13 @@ class MainActivity : ComponentActivity() {
             if (hermesComponentsReady || hermesSplashLanded || hermesSplashDone) {
             OperitTheme {
                 Box(modifier = Modifier.onPlaced { hermesAppDrawn = true }) {
-                    // 检查是否需要显示用户协议
-                        if (!agreementPreferences.isAgreementAccepted()) {
+                        if (!hermesWelcomeSeen) {
+                            com.ai.assistance.operit.ui.hermes.HermesWelcomeScreen(
+                                    onStart = { hermesWelcomeSeen = true }
+                            )
+                        }
+                        // 检查是否需要显示用户协议
+                        else if (!agreementPreferences.isAgreementAccepted()) {
                             AgreementScreen(
                                     onAgreementAccepted = {
                                         agreementPreferences.acceptCurrentAgreement()
