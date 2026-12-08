@@ -118,20 +118,12 @@ object ScreenRouteRegistry {
                 order = 10
             ),
             hostEntryDefinition(
-                entryId = "main.assistant_config",
-                screen = Screen.AssistantConfig,
+                entryId = "main.hermes_modes",
+                screen = Screen.HermesModes,
                 surface = NavigationSurface.MAIN_SIDEBAR_AI,
-                launchNavItem = NavItem.AssistantConfig,
-                icon = NavItem.AssistantConfig.icon,
-                order = 20
-            ),
-            hostEntryDefinition(
-                entryId = "main.memory_base",
-                screen = Screen.MemoryBase,
-                surface = NavigationSurface.MAIN_SIDEBAR_AI,
-                launchNavItem = NavItem.MemoryBase,
-                icon = NavItem.MemoryBase.icon,
-                order = 30
+                launchNavItem = NavItem.HermesModes,
+                icon = NavItem.HermesModes.icon,
+                order = 15
             ),
             hostEntryDefinition(
                 entryId = "main.hermes_plugins",
@@ -140,30 +132,6 @@ object ScreenRouteRegistry {
                 launchNavItem = NavItem.HermesPlugins,
                 icon = NavItem.HermesPlugins.icon,
                 order = 5
-            ),
-            hostEntryDefinition(
-                entryId = "main.packages",
-                screen = Screen.Packages,
-                surface = NavigationSurface.MAIN_SIDEBAR_TOOLS,
-                launchNavItem = NavItem.Packages,
-                icon = NavItem.Packages.icon,
-                order = 10
-            ),
-            hostEntryDefinition(
-                entryId = "main.shizuku_commands",
-                screen = Screen.ShizukuCommands,
-                surface = NavigationSurface.MAIN_SIDEBAR_TOOLS,
-                launchNavItem = NavItem.ShizukuCommands,
-                icon = NavItem.ShizukuCommands.icon,
-                order = 20
-            ),
-            hostEntryDefinition(
-                entryId = "main.workflow",
-                screen = Screen.Workflow,
-                surface = NavigationSurface.MAIN_SIDEBAR_TOOLS,
-                launchNavItem = NavItem.Workflow,
-                icon = NavItem.Workflow.icon,
-                order = 30
             ),
             hostEntryDefinition(
                 entryId = "main.settings",

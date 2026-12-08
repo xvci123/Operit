@@ -38,6 +38,8 @@ sealed class NavItem(val route: String, val titleResId: Int, val icon: ImageVect
         object Packages : NavItem("packages", R.string.nav_packages, Icons.Default.Extension)
         object HermesPlugins :
                 NavItem("hermes_plugins", R.string.nav_hermes_plugins, Icons.Default.Extension)
+        object HermesModes :
+                NavItem("hermes_modes", R.string.nav_hermes_modes, Icons.Default.Tune)
         object MemoryBase :
                 NavItem("memory_base", R.string.nav_memory_base, Icons.Default.History)
         object Terminal : NavItem("terminal", R.string.terminal, Icons.Default.Terminal)

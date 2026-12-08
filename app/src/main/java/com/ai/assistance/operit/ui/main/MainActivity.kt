@@ -820,7 +820,8 @@ class MainActivity : ComponentActivity() {
                 }
             }
             // 启动层压在最上面：鲸鱼已落在图标位置，这里只退底色。
-            if (!hermesSplashDone) {
+            // 首次启动要显示欢迎页时直接跳过启动动画，避免两个品牌动画叠在一起。
+            if (!hermesSplashDone && hermesWelcomeSeen) {
                 HermesSplash(
                         flyToHeader = hermesOnboardingFinished,
                         hold = !hermesBootReady,

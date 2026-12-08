@@ -354,7 +354,7 @@ object HermesEngine {
         env["TEMP"] = tmp.absolutePath
         env["HOME"] = context.filesDir.absolutePath
         env["DSH_HOME"] = File(context.filesDir, "hermes/dsh-home").absolutePath
-        env["DSH_PERMISSION_MODE"] = "danger-full-access"
+        env["DSH_PERMISSION_MODE"] = HermesModeStore.current(context)
     }
 
     private fun runSession(context: Context, libDir: File, key: String) {

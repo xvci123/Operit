@@ -228,6 +228,39 @@ sealed class Screen(
         }
     }
 
+    data object HermesModes : Screen(navItem = NavItem.HermesModes) {
+        @Composable
+        override fun Content(
+                navController: NavController,
+                navigateTo: ScreenNavigationHandler,
+                onGoBack: () -> Unit,
+                hasBackgroundImage: Boolean,
+                onLoading: (Boolean) -> Unit,
+                onError: (String) -> Unit,
+                onGestureConsumed: (Boolean) -> Unit
+        ) {
+            val context = LocalContext.current
+            var current by remember {
+                mutableStateOf(com.ai.assistance.operit.core.plugins.node.HermesModeStore.current(context))
+            }
+            var pending by remember { mutableStateOf<String?>(null) }
+
+            com.ai.assistance.operit.ui.hermes.HermesModeScreen(
+                    current = current,
+                    pending = pending,
+                    engineRunning = com.ai.assistance.operit.core.plugins.node.HermesEngine.isRunning(),
+                    onPick = { pending = it },
+                    onApply = {
+                        val pick = pending ?: return@HermesModeScreen
+                        com.ai.assistance.operit.core.plugins.node.HermesModeStore.set(context, pick)
+                        current = pick
+                        pending = null
+                        com.ai.assistance.operit.core.plugins.node.HermesEngine.restart(context)
+                    }
+            )
+        }
+    }
+
     data object Packages : Screen(navItem = NavItem.Packages) {
         @Composable
         override fun Content(
