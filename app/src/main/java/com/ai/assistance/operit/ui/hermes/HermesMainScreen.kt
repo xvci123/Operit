@@ -156,9 +156,7 @@ private fun HermesTopBar(
                 text = label,
                 color = P.textMuted,
                 fontSize = 12.sp,
-                modifier = Modifier
-                    .clickable(enabled = !engineAlive) { onRestart() }
-                    .padding(vertical = 6.dp, horizontal = 2.dp)
+                modifier = Modifier.padding(vertical = 6.dp, horizontal = 2.dp)
             )
         }
         Box(
@@ -186,7 +184,7 @@ private fun HermesIdle(channelReady: Boolean) {
         )
         Spacer(Modifier.height(8.dp))
         Text(
-            text = if (channelReady) "它能读屏、点按、装插件、写文件" else "第一次启动要准备运行环境，稍等一会儿",
+            text = if (channelReady) "它能读屏、点按、装插件、写文件" else "第一次要准备运行环境，大约 20 秒",
             color = P.textFaint,
             fontSize = 12.5.sp
         )

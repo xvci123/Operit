@@ -117,6 +117,26 @@ object HermesEngine {
         }
     }
 
+    /**
+     * 把 config.json 里的密钥播种到 DSHA 自己的凭证文件。
+     * 走凭证文件而不是环境变量：环境变量层是只读且优先级最高，
+     * 会把界面上的密钥输入框压成只读。凭证文件可写，界面改完立刻生效。
+     */
+    private fun seedCredentials(context: Context, key: String) {
+        if (!usableKey(key)) return
+        val home = File(context.filesDir, "hermes/dsh-home")
+        val f = File(home, ".credentials.yaml")
+        runCatching {
+            if (f.isFile) {
+                val text = f.readText()
+                if (text.contains("DEEPSEEK_API_KEY")) return@runCatching
+            }
+            home.mkdirs()
+            f.writeText("version: 1\nrefs:\n  DEEPSEEK_API_KEY: " + key.trim() + "\n")
+            note(context, "密钥已写入凭证文件（界面可改）")
+        }.onFailure { note(context, "凭证文件写入失败：" + it.javaClass.simpleName) }
+    }
+
     /** 把 config.json 里的 androidPermission 写进系统偏好，决定手机工具用哪套实现。 */
     private fun applyAndroidPermission(context: Context) {
         val want = HermesConfig.load(context).androidPermission
@@ -419,8 +439,8 @@ object HermesEngine {
             "--no-open"
         )
         pb.directory(work)
+        seedCredentials(context, key)
         applyEnv(pb, libDir, context)
-        pb.environment()["DEEPSEEK_API_KEY"] = key
         pb.redirectErrorStream(true)
         val proc = pb.start()
         process = proc
@@ -478,8 +498,8 @@ object HermesEngine {
 
         val pb = ProcessBuilder(exe.absolutePath, "--expose-internals", bin.absolutePath, "--profile", PROFILE)
         pb.directory(root)
+        seedCredentials(context, key)
         applyEnv(pb, libDir, context)
-        pb.environment()["DEEPSEEK_API_KEY"] = key
         pb.redirectErrorStream(true)
         val proc = pb.start()
         process = proc
