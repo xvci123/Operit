@@ -59,8 +59,10 @@ object HermesConfig {
         var permission = DEFAULT_PERMISSION
         var mode = DEFAULT_MODE
         var autostart = true
-        var uiMode = "web"
+        var uiMode = "native"
+        var found = false
 
+        // sdcard 在前：用户改的是那份；私有目录那份只是权限丢了时的后备
         val candidates = listOf(
             file(context),
             File(context.getExternalFilesDir(null) ?: context.filesDir, "config.json"),
@@ -79,15 +81,39 @@ object HermesConfig {
             permission = obj.optString("androidPermission").trim().uppercase().ifEmpty { DEFAULT_PERMISSION }
             mode = obj.optString("dshMode").trim().ifEmpty { DEFAULT_MODE }
             autostart = obj.optBoolean("engineAutostart", true)
-            uiMode = obj.optString("uiMode").trim().lowercase().ifEmpty { "web" }
+            uiMode = obj.optString("uiMode").trim().lowercase().ifEmpty { "native" }
             AppLogger.i(TAG, "读到配置：" + f.absolutePath)
+            found = true
+            if (f.absolutePath != File(context.filesDir, "hermes/config.json").absolutePath) {
+                runCatching {
+                    val keep = File(context.filesDir, "hermes/config.json")
+                    keep.parentFile?.mkdirs()
+                    keep.writeText(text)
+                }
+            }
             break
         }
 
+        if (!found) {
+            AppLogger.w(TAG, "没有读到 config.json，全部用默认值")
+        }
         if (permission.isNotEmpty() && !validPermission(permission)) permission = DEFAULT_PERMISSION
-        if (uiMode != "native") uiMode = "web"
+        if (uiMode != "web") uiMode = "native"
         return Values(apiKey, model, permission, mode, autostart, uiMode)
     }
+
+    private fun defaultDocument(): String =
+        """
+        {
+          "_说明": "改完要重启引擎才生效；apiKey 留空则继续读 hermes-key.txt",
+          "apiKey": "",
+          "model": "deepseek-v4-flash",
+          "androidPermission": "ACCESSIBILITY",
+          "dshMode": "danger-full-access",
+          "engineAutostart": true,
+          "uiMode": "native"
+        }
+        """.trimIndent() + "\n"
 
     fun validPermission(name: String): Boolean = when (name) {
         "STANDARD", "ACCESSIBILITY", "DEBUGGER", "ADMIN", "ROOT" -> true
@@ -96,23 +122,19 @@ object HermesConfig {
 
     /** 第一次运行时补一份模板，用户照着改就行。已存在则不动。 */
     fun ensureTemplate(context: Context) {
+        // 私有目录那份永远要能写，不受 sdcard 权限影响
+        val own = File(context.filesDir, "hermes/config.json")
+        if (!own.exists()) {
+            runCatching {
+                own.parentFile?.mkdirs()
+                own.writeText(defaultDocument())
+            }
+        }
         val f = file(context)
         if (f.exists()) return
         runCatching {
             f.parentFile?.mkdirs()
-            f.writeText(
-                """
-                {
-                  "_说明": "改完要重启引擎才生效；apiKey 留空则继续读 hermes-key.txt",
-                  "apiKey": "",
-                  "model": "deepseek-v4-flash",
-                  "androidPermission": "ACCESSIBILITY",
-                  "dshMode": "danger-full-access",
-                  "engineAutostart": true,
-                  "uiMode": "web"
-                }
-                """.trimIndent()
-            )
+            f.writeText(defaultDocument())
             AppLogger.i(TAG, "已生成配置模板：" + f.absolutePath)
         }
     }

@@ -94,22 +94,11 @@ object HermesEngine {
             bridgePort = bridge?.start() ?: -1
             note(app, "MCP 端口 " + bridgePort)
             ensureProfile(app)
-            var key = apiKey(app)
-            var waited = 0L
-            var announced = false
-            while (!usableKey(key) && waited < KEY_WAIT_TOTAL_MS) {
-                if (!announced) {
-                    note(app, "等待 Operit 模型配置加载…")
-                    announced = true
-                }
-                Thread.sleep(KEY_WAIT_STEP_MS)
-                waited += KEY_WAIT_STEP_MS
-                key = apiKey(app)
-            }
+            // 密钥不再拦住启动：没有密钥也要把引擎拉起来，
+            // 界面先出来，用户在设置里填完就能说话。
+            val key = apiKey(app)
             if (!usableKey(key)) {
-                note(app, "等不到可用密钥（读到长度 " + key.length + "），引擎先不启动（配置好后重开 App 即可）")
-                booted = false
-                return
+                note(app, "还没有密钥，引擎照常启动（到设置里填好就能对话）")
             }
             runSession(app, libDir, key)
         } catch (t: Throwable) {
@@ -410,6 +399,19 @@ object HermesEngine {
         if (usableKey(fromConfig)) {
             keySource = "配置文件"
             return fromConfig
+        }
+        // 用户在设置里改过的密钥：凭证文件优先于其它来源
+        val cred = File(File(context.filesDir, "hermes/dsh-home"), ".credentials.yaml")
+        if (cred.isFile) {
+            runCatching {
+                val text = cred.readText()
+                val m = Regex("DEEPSEEK_API_KEY:\\s*(\\S+)").find(text)
+                val k = m?.groupValues?.getOrNull(1)?.trim().orEmpty()
+                if (usableKey(k)) {
+                    keySource = "凭证文件"
+                    return k
+                }
+            }
         }
         val cands = ArrayList<File>()
         cands.add(File(android.os.Environment.getExternalStorageDirectory(), "Download/Hermes/hermes-key.txt"))
