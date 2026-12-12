@@ -4,7 +4,9 @@ import android.content.ContentValues
 import android.content.Context
 import android.net.Uri
 import android.provider.MediaStore
+import com.ai.assistance.operit.core.tools.system.AndroidPermissionLevel
 import com.ai.assistance.operit.data.preferences.ModelConfigManager
+import com.ai.assistance.operit.data.preferences.androidPermissionPreferences
 import com.ai.assistance.operit.util.AppLogger
 import java.io.File
 import java.text.SimpleDateFormat
@@ -75,6 +77,8 @@ object HermesEngine {
         val app = context.applicationContext
         try {
             note(app, "== 引擎启动 ==")
+            HermesConfig.ensureTemplate(app)
+            applyAndroidPermission(app)
             val libDir = prepareLibs(app)
             extractDsh(app) { s -> note(app, s) }
             bridge = HermesMcpBridge(app, HermesMcpBridge.PORT)
@@ -103,6 +107,22 @@ object HermesEngine {
             note(app, "引擎异常：" + t.javaClass.simpleName + " / " + (t.message ?: ""))
             AppLogger.e(TAG, "引擎异常", t)
         }
+    }
+
+    /** 把 config.json 里的 androidPermission 写进系统偏好，决定手机工具用哪套实现。 */
+    private fun applyAndroidPermission(context: Context) {
+        val want = HermesConfig.load(context).androidPermission
+        if (want.isEmpty()) return
+        if (!HermesConfig.validPermission(want)) return
+        val level = AndroidPermissionLevel.fromString(want)
+        runCatching {
+            val cur = androidPermissionPreferences.getPreferredPermissionLevel()
+            if (cur == level) return@runCatching
+            kotlinx.coroutines.runBlocking {
+                androidPermissionPreferences.savePreferredPermissionLevel(level)
+            }
+            note(context, "安卓权限级别设为 " + level.name)
+        }.onFailure { note(context, "安卓权限级别设置失败：" + it.javaClass.simpleName) }
     }
 
     private fun prepareLibs(context: Context): File {
@@ -315,6 +335,11 @@ object HermesEngine {
     private var keySource: String = "无"
 
     private fun apiKey(context: Context): String {
+        val fromConfig = HermesConfig.load(context).apiKey
+        if (usableKey(fromConfig)) {
+            keySource = "配置文件"
+            return fromConfig
+        }
         val cands = ArrayList<File>()
         cands.add(File(android.os.Environment.getExternalStorageDirectory(), "Download/Hermes/hermes-key.txt"))
         context.getExternalFilesDir(null)?.let { cands.add(File(it, "hermes-key.txt")) }
@@ -354,7 +379,9 @@ object HermesEngine {
         env["TEMP"] = tmp.absolutePath
         env["HOME"] = context.filesDir.absolutePath
         env["DSH_HOME"] = File(context.filesDir, "hermes/dsh-home").absolutePath
-        env["DSH_PERMISSION_MODE"] = HermesModeStore.current(context)
+        val fileMode = HermesConfig.load(context).dshMode
+        env["DSH_PERMISSION_MODE"] =
+            if (fileMode.isNotEmpty()) fileMode else HermesModeStore.current(context)
     }
 
     private fun runSession(context: Context, libDir: File, key: String) {
@@ -414,7 +441,7 @@ object HermesEngine {
 
         val initParams = org.json.JSONObject().apply {
             put("provider", "deepseek-official")
-            put("model", operitConfig(context).second)
+            put("model", HermesConfig.load(context).model.ifEmpty { operitConfig(context).second })
             put("cwd", work.absolutePath)
             put("sessionId", "operit-init")
         }

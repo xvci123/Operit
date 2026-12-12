@@ -197,6 +197,7 @@ private fun HermesIdle(channelReady: Boolean) {
 private fun HermesItemRow(item: HermesItem) {
     when (item) {
         is HermesItem.FromUser -> BoxWithConstraints(Modifier.fillMaxWidth()) {
+            val bubbleLimit = maxWidth * 0.86f
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.End
@@ -207,7 +208,7 @@ private fun HermesItemRow(item: HermesItem) {
                     fontSize = 15.sp,
                     lineHeight = 22.sp,
                     modifier = Modifier
-                        .widthIn(max = maxWidth * 0.86f)
+                        .widthIn(max = bubbleLimit)
                         .background(P.primaryDeep, RoundedCornerShape(18.dp))
                         .border(1.dp, P.primaryLine.copy(alpha = 0.5f), RoundedCornerShape(18.dp))
                         .padding(horizontal = 15.dp, vertical = 11.dp)
