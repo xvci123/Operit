@@ -269,6 +269,225 @@ private fun HermesItemRow(item: HermesItem) {
             modifier = Modifier.fillMaxWidth(),
             lineHeight = 18.sp
         )
+
+        is HermesItem.Todo -> HermesTodoCard(item)
+
+        is HermesItem.Compact -> HermesCompactLine(item)
+
+        is HermesItem.Usage -> HermesUsageBar(item)
+
+        is HermesItem.Title -> Text(
+            text = "「" + item.title + "」",
+            color = P.textFaint,
+            fontSize = 12.sp,
+            modifier = Modifier.fillMaxWidth()
+        )
+
+        is HermesItem.Ask -> HermesAskCard(item)
+
+        is HermesItem.Deliverable -> HermesDeliverableCard(item)
+    }
+}
+
+@Composable
+private fun HermesTodoCard(item: HermesItem.Todo) {
+    var open by remember(item.id) { mutableStateOf(true) }
+    val doneCount = item.lines.count { it.done }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(P.surface, RoundedCornerShape(14.dp))
+            .border(1.dp, P.outline.copy(alpha = 0.8f), RoundedCornerShape(14.dp))
+            .clickable { open = !open }
+            .padding(horizontal = 14.dp, vertical = 12.dp)
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                text = "待办",
+                color = P.textSecondary,
+                fontSize = 13.sp,
+                modifier = Modifier.weight(1f)
+            )
+            Text(
+                text = "$doneCount/${item.lines.size}",
+                color = P.textFaint,
+                fontSize = 11.5.sp
+            )
+        }
+
+        AnimatedVisibility(visible = open) {
+            Column(modifier = Modifier.padding(top = 9.dp)) {
+                item.lines.forEach { line ->
+                    Row(
+                        modifier = Modifier.padding(vertical = 3.dp),
+                        verticalAlignment = Alignment.Top
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .padding(top = 5.dp)
+                                .size(6.dp)
+                                .background(
+                                    if (line.done) P.success else P.outlineStrong,
+                                    CircleShape
+                                )
+                        )
+                        Spacer(Modifier.width(9.dp))
+                        Text(
+                            text = line.text,
+                            color = if (line.done) P.textFaint else P.textSecondary,
+                            fontSize = 12.5.sp,
+                            lineHeight = 18.sp,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun HermesCompactLine(item: HermesItem.Compact) {
+    val text = when (item.phase) {
+        "start" -> "正在整理上下文…"
+        "prune" -> item.detail.ifEmpty { "裁掉了旧工具结果" }
+        "summary" -> "上下文已压缩" + if (item.detail.isNotEmpty()) "：" + item.detail.take(120) else ""
+        else -> "上下文整理完成"
+    }
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(
+            modifier = Modifier
+                .size(5.dp)
+                .background(if (item.phase == "start") P.primary else P.textFaint, CircleShape)
+        )
+        Spacer(Modifier.width(8.dp))
+        Text(
+            text = text,
+            color = P.textFaint,
+            fontSize = 12.sp,
+            lineHeight = 17.sp,
+            maxLines = 3,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f)
+        )
+    }
+}
+
+@Composable
+private fun HermesUsageBar(item: HermesItem.Usage) {
+    val ratio = if (item.total > 0) (item.used.toFloat() / item.total.toFloat()).coerceIn(0f, 1f) else 0f
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                text = "上下文",
+                color = P.textFaint,
+                fontSize = 11.sp,
+                modifier = Modifier.weight(1f)
+            )
+            Text(
+                text = if (item.total > 0) "${item.used} / ${item.total}" else "${item.used}",
+                color = P.textFaint,
+                fontSize = 11.sp
+            )
+        }
+        Spacer(Modifier.height(5.dp))
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(3.dp)
+                .background(P.outline, CircleShape)
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth(ratio)
+                    .height(3.dp)
+                    .background(
+                        if (ratio > 0.8f) P.danger else P.primary,
+                        CircleShape
+                    )
+            )
+        }
+    }
+}
+
+@Composable
+private fun HermesAskCard(item: HermesItem.Ask) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(
+                if (item.answered) P.surface else P.primaryDeep,
+                RoundedCornerShape(14.dp)
+            )
+            .border(
+                1.dp,
+                if (item.answered) P.outline else P.primaryLine,
+                RoundedCornerShape(14.dp)
+            )
+            .padding(horizontal = 14.dp, vertical = 12.dp)
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(
+                modifier = Modifier
+                    .size(6.dp)
+                    .background(if (item.answered) P.textFaint else P.primary, CircleShape)
+            )
+            Spacer(Modifier.width(9.dp))
+            Text(
+                text = item.title,
+                color = P.text,
+                fontSize = 13.5.sp,
+                modifier = Modifier.weight(1f)
+            )
+            Text(
+                text = if (item.answered) "已处理" else "等你拍板",
+                color = if (item.answered) P.textFaint else P.primary,
+                fontSize = 11.sp
+            )
+        }
+        if (item.detail.isNotEmpty()) {
+            Spacer(Modifier.height(8.dp))
+            Text(
+                text = item.detail,
+                color = P.textMuted,
+                fontSize = 11.5.sp,
+                fontFamily = FontFamily.Monospace,
+                lineHeight = 17.sp
+            )
+        }
+    }
+}
+
+@Composable
+private fun HermesDeliverableCard(item: HermesItem.Deliverable) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(P.surface, RoundedCornerShape(14.dp))
+            .border(1.dp, P.outline.copy(alpha = 0.8f), RoundedCornerShape(14.dp))
+            .padding(horizontal = 14.dp, vertical = 12.dp)
+    ) {
+        Text(
+            text = "产出了 ${item.paths.size} 个文件",
+            color = P.textSecondary,
+            fontSize = 13.sp
+        )
+        Spacer(Modifier.height(8.dp))
+        item.paths.take(8).forEach { path ->
+            Text(
+                text = path,
+                color = P.textMuted,
+                fontSize = 11.5.sp,
+                fontFamily = FontFamily.Monospace,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(vertical = 2.dp)
+            )
+        }
     }
 }
 

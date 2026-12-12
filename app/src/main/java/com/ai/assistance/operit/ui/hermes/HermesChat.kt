@@ -29,7 +29,27 @@ sealed interface HermesItem {
     ) : HermesItem
 
     data class Note(override val id: Int, val text: String, val bad: Boolean) : HermesItem
+
+    /** 待办清单，整条替换 */
+    data class Todo(override val id: Int, val lines: List<TodoLine>) : HermesItem
+
+    /** 上下文压缩：正在进行或刚结束 */
+    data class Compact(override val id: Int, val phase: String, val detail: String) : HermesItem
+
+    /** 本次请求的上下文占用 */
+    data class Usage(override val id: Int, val used: Long, val total: Long) : HermesItem
+
+    /** 会话标题变了 */
+    data class Title(override val id: Int, val title: String) : HermesItem
+
+    /** 需要用户拍板：审批或提问 */
+    data class Ask(override val id: Int, val kind: String, val title: String, val detail: String, val answered: Boolean) : HermesItem
+
+    /** 产出了文件 */
+    data class Deliverable(override val id: Int, val paths: List<String>) : HermesItem
 }
+
+data class TodoLine(val text: String, val done: Boolean)
 
 class HermesChat(val sessionId: String) {
 
@@ -162,6 +182,55 @@ class HermesChat(val sessionId: String) {
                 }
             }
 
+            "todo/write" -> upsertTodo(data)
+
+            "compaction/start" -> upsertCompact("start", "正在整理上下文…")
+            "compaction/prune" -> upsertCompact("prune", "裁掉了 " + (data?.optInt("count", 0) ?: 0) + " 条工具结果")
+            "compaction/summary" -> upsertCompact("summary", data?.optString("summary").orEmpty())
+            "compaction/end" -> upsertCompact("end", "")
+
+            "request/context" -> {
+                val used = data?.optLong("usedTokens", data.optLong("inputTokens", 0L)) ?: 0L
+                val total = data?.optLong("contextWindow", data.optLong("maxTokens", 0L)) ?: 0L
+                if (used > 0) upsertUsage(used, total)
+            }
+
+            "session/title" -> {
+                val t = data?.optString("title").orEmpty()
+                if (t.isNotEmpty()) items.add(HermesItem.Title(nextId(), t))
+            }
+
+            "approval/asked" -> items.add(
+                HermesItem.Ask(
+                    id = nextId(),
+                    kind = "approval",
+                    title = data?.optString("title").orEmpty().ifEmpty { "要执行吗" },
+                    detail = data?.optString("command").orEmpty(),
+                    answered = false
+                )
+            )
+
+            "approval/decided" -> {
+                val ok = data?.optBoolean("approved", false) == true
+                val idx = items.indexOfLast { it is HermesItem.Ask && !it.answered }
+                val cur = items.getOrNull(idx)
+                if (cur is HermesItem.Ask) {
+                    items[idx] = cur.copy(answered = true, detail = cur.detail + if (ok) "\n已允许" else "\n已拒绝")
+                }
+            }
+
+            "deliverables/presented" -> {
+                val arr = data?.optJSONArray("paths") ?: data?.optJSONArray("files")
+                val list = mutableListOf<String>()
+                if (arr != null) {
+                    for (i in 0 until arr.length()) list.add(arr.optString(i))
+                } else {
+                    val one = data?.optString("path").orEmpty()
+                    if (one.isNotEmpty()) list.add(one)
+                }
+                if (list.isNotEmpty()) items.add(HermesItem.Deliverable(nextId(), list))
+            }
+
             "llm/retry" -> {
                 val retry = data?.optInt("retry", 0) ?: 0
                 val max = data?.optInt("maxRetries", 0) ?: 0
@@ -183,6 +252,39 @@ class HermesChat(val sessionId: String) {
                 finish(tip)
             }
         }
+    }
+
+    private fun upsertTodo(data: JSONObject?) {
+        val arr = data?.optJSONArray("todos") ?: data?.optJSONArray("items") ?: return
+        val lines = mutableListOf<TodoLine>()
+        for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: continue
+            lines.add(
+                TodoLine(
+                    text = o.optString("text").orEmpty().ifEmpty { o.optString("content") },
+                    done = o.optBoolean("done", o.optBoolean("completed", false))
+                )
+            )
+        }
+        if (lines.isEmpty()) return
+        val idx = items.indexOfLast { it is HermesItem.Todo }
+        if (idx >= 0) items[idx] = HermesItem.Todo(items[idx].id, lines)
+        else items.add(HermesItem.Todo(nextId(), lines))
+    }
+
+    private fun upsertCompact(phase: String, detail: String) {
+        val idx = items.indexOfLast { it is HermesItem.Compact }
+        if (idx >= 0) {
+            items[idx] = HermesItem.Compact(items[idx].id, phase, detail)
+        } else {
+            items.add(HermesItem.Compact(nextId(), phase, detail))
+        }
+    }
+
+    private fun upsertUsage(used: Long, total: Long) {
+        val idx = items.indexOfLast { it is HermesItem.Usage }
+        if (idx >= 0) items[idx] = HermesItem.Usage(items[idx].id, used, total)
+        else items.add(HermesItem.Usage(nextId(), used, total))
     }
 
     private fun appendReply(delta: String) {
