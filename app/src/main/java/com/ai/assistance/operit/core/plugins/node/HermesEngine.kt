@@ -89,6 +89,7 @@ object HermesEngine {
             applyAndroidPermission(app)
             val libDir = prepareLibs(app)
             extractDsh(app) { s -> note(app, s) }
+            applyOverlay(app)
             bridge = HermesMcpBridge(app, HermesMcpBridge.PORT)
             bridgePort = bridge?.start() ?: -1
             note(app, "MCP 端口 " + bridgePort)
@@ -151,6 +152,43 @@ object HermesEngine {
             }
             note(context, "安卓权限级别设为 " + level.name)
         }.onFailure { note(context, "安卓权限级别设置失败：" + it.javaClass.simpleName) }
+    }
+
+    /**
+     * 覆盖层：把 /sdcard/Download/Hermes/overlay/ 下的文件按相对路径盖到 DSHA 目录上。
+     * 这样改插件、改 DSHA 自身的 JS、改配置都不用重新打包 App。
+     * 支持一个 OVERRIDE.txt，里面写要删掉的相对路径。
+     */
+    private fun applyOverlay(context: Context) {
+        val root = File(context.filesDir, "hermes/dsh")
+        val dir = File(android.os.Environment.getExternalStorageDirectory(), "Download/Hermes/overlay")
+        if (!dir.isDirectory) return
+        var copied = 0
+        var deleted = 0
+        val killList = File(dir, "OVERRIDE.txt")
+        if (killList.isFile) {
+            runCatching {
+                killList.readLines().map { it.trim() }.filter { it.isNotEmpty() && !it.startsWith("#") }
+                    .forEach { rel ->
+                        val t = File(root, rel)
+                        if (t.exists() && t.deleteRecursively()) deleted++
+                    }
+            }
+        }
+        dir.walkTopDown().forEach { f ->
+            if (!f.isFile) return@forEach
+            val rel = f.relativeTo(dir).path
+            if (rel == "OVERRIDE.txt") return@forEach
+            val dst = File(root, rel)
+            runCatching {
+                dst.parentFile?.mkdirs()
+                f.copyTo(dst, overwrite = true)
+                copied++
+            }
+        }
+        if (copied > 0 || deleted > 0) {
+            note(context, "覆盖层：盖了 $copied 个文件，删了 $deleted 个")
+        }
     }
 
     private fun prepareLibs(context: Context): File {
