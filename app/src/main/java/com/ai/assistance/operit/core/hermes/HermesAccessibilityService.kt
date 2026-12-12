@@ -198,13 +198,19 @@ class HermesAccessibilityService : AccessibilityService() {
             if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return false
             val holder = AtomicReference<android.graphics.Bitmap?>(null)
             val done = java.util.concurrent.CountDownLatch(1)
-            var ok = false
             svc.takeScreenshot(
                 android.view.Display.DEFAULT_DISPLAY,
                 { runnable -> runnable.run() },
                 object : AccessibilityService.TakeScreenshotCallback {
                     override fun onSuccess(result: AccessibilityService.ScreenshotResult) {
-                        holder.set(result.bitmap)
+                        runCatching {
+                            val hb = result.hardwareBuffer
+                            val cs = result.colorSpace
+                            val soft = android.graphics.Bitmap.wrapHardwareBuffer(hb, cs)
+                                ?.copy(android.graphics.Bitmap.Config.ARGB_8888, false)
+                            runCatching { hb.close() }
+                            holder.set(soft)
+                        }
                         done.countDown()
                     }
 
@@ -216,13 +222,14 @@ class HermesAccessibilityService : AccessibilityService() {
             )
             if (!done.await(5, java.util.concurrent.TimeUnit.SECONDS)) return false
             val bmp = holder.get() ?: return false
-            return runCatching {
+            val saved = runCatching {
                 val out = File(path)
                 out.parentFile?.mkdirs()
                 FileOutputStream(out).use { bmp.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }
-                bmp.recycle()
-                ok = true
+                true
             }.getOrDefault(false)
+            runCatching { bmp.recycle() }
+            return saved
         }
     }
 }

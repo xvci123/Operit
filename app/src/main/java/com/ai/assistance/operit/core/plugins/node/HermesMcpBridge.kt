@@ -194,8 +194,11 @@ class HermesMcpBridge(private val context: Context, private val port: Int) {
             "get_page_info" -> {
                 val text = a.dumpScreen()
                 if (text.isBlank()) null
-                else "{"app":\"" + a.currentPackage() + "\",\"activity\":\"" +
-                    a.currentActivity() + "\",\"screen\":\"" + escape(text) + "\"}"
+                else JSONObject().apply {
+                    put("app", a.currentPackage())
+                    put("activity", a.currentActivity())
+                    put("screen", text)
+                }.toString()
             }
 
             "tap" -> {
@@ -280,13 +283,6 @@ class HermesMcpBridge(private val context: Context, private val port: Int) {
             else -> null
         }
     }
-
-    private fun escape(text: String): String =
-        text.replace("\\", "\\\\")
-            .replace("\"", "\\\"")
-            .replace("\n", "\\n")
-            .replace("\r", "")
-            .replace("\t", " ")
 
     private fun ok(id: Any?, result: JSONObject): String =
         JSONObject().apply {
