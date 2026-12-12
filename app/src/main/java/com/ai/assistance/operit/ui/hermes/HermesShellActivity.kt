@@ -10,9 +10,11 @@ import androidx.compose.runtime.setValue
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.lifecycleScope
 import com.ai.assistance.operit.core.application.OperitApplication
+import com.ai.assistance.operit.core.plugins.node.HermesConfig
 import com.ai.assistance.operit.core.plugins.node.HermesEngine
 import com.ai.assistance.operit.core.plugins.node.HermesNodeRuntime
 import com.ai.assistance.operit.core.plugins.node.HermesSessionClient
+import com.ai.assistance.operit.core.plugins.node.HermesSettingsStore
 import com.ai.assistance.operit.util.AppLogger
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -25,7 +27,8 @@ class HermesShellActivity : ComponentActivity() {
 
     private var engineAlive by mutableStateOf(false)
     private var channelReady by mutableStateOf(false)
-    private var webUrl by mutableStateOf("")
+    private var showSettings by mutableStateOf(false)
+    private var settings by mutableStateOf(readSettings())
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -38,20 +41,43 @@ class HermesShellActivity : ComponentActivity() {
                 while (true) {
                     engineAlive = HermesEngine.isRunning()
                     channelReady = HermesSessionClient.isReady()
-                    val u = HermesEngine.webUi()
-                    if (u.isNotEmpty() && u != webUrl) webUrl = u
                     delay(700)
                 }
             }
 
-            if (webUrl.isNotEmpty()) {
-                HermesWebSurface(url = webUrl)
+            if (showSettings) {
+                HermesSettingsScreen(
+                    state = settings,
+                    engineAlive = engineAlive,
+                    onSaveKey = { k ->
+                        HermesSettingsStore.setKey(this, k)
+                        settings = readSettings()
+                    },
+                    onSaveModel = { m ->
+                        HermesSettingsStore.setModel(this, m)
+                        settings = readSettings()
+                    },
+                    onSavePermission = { p ->
+                        HermesSettingsStore.setPermission(this, p)
+                        settings = readSettings()
+                    },
+                    onSaveMode = { m ->
+                        HermesSettingsStore.setMode(this, m)
+                        settings = readSettings()
+                    },
+                    onRestart = { restartEngine() },
+                    onBack = { showSettings = false }
+                )
             } else {
                 HermesMainScreen(
                     chat = chat,
                     engineAlive = engineAlive,
                     channelReady = channelReady,
-                    onRestart = { restartEngine() }
+                    onRestart = { restartEngine() },
+                    onOpenSettings = {
+                        settings = readSettings()
+                        showSettings = true
+                    }
                 )
             }
         }
@@ -66,6 +92,16 @@ class HermesShellActivity : ComponentActivity() {
             }
             HermesNodeRuntime.startAsync(this@HermesShellActivity)
         }
+    }
+
+    private fun readSettings(): HermesSettingsState {
+        val v = HermesConfig.load(this)
+        return HermesSettingsState(
+            apiKey = v.apiKey,
+            model = v.model,
+            permission = v.androidPermission.ifEmpty { "STANDARD" },
+            mode = v.dshMode.ifEmpty { "danger-full-access" }
+        )
     }
 
     private fun restartEngine() {

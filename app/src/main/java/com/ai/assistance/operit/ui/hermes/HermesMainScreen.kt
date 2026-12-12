@@ -58,7 +58,8 @@ fun HermesMainScreen(
     chat: HermesChat,
     engineAlive: Boolean,
     channelReady: Boolean,
-    onRestart: () -> Unit
+    onRestart: () -> Unit,
+    onOpenSettings: () -> Unit
 ) {
     val listState = rememberLazyListState()
     var draft by remember { mutableStateOf("") }
@@ -79,7 +80,8 @@ fun HermesMainScreen(
             engineAlive = engineAlive,
             channelReady = channelReady,
             busy = chat.busy,
-            onRestart = onRestart
+            onRestart = onRestart,
+            onOpenSettings = onOpenSettings
         )
 
         Box(modifier = Modifier.weight(1f)) {
@@ -117,7 +119,8 @@ private fun HermesTopBar(
     engineAlive: Boolean,
     channelReady: Boolean,
     busy: Boolean,
-    onRestart: () -> Unit
+    onRestart: () -> Unit,
+    onOpenSettings: () -> Unit
 ) {
     val dotColor = when {
         channelReady -> P.success
@@ -157,6 +160,15 @@ private fun HermesTopBar(
                 color = P.textMuted,
                 fontSize = 12.sp,
                 modifier = Modifier.padding(vertical = 6.dp, horizontal = 2.dp)
+            )
+            Spacer(Modifier.width(14.dp))
+            Text(
+                text = "设置",
+                color = P.textSecondary,
+                fontSize = 12.sp,
+                modifier = Modifier
+                    .clickable { onOpenSettings() }
+                    .padding(vertical = 8.dp, horizontal = 6.dp)
             )
         }
         Box(
