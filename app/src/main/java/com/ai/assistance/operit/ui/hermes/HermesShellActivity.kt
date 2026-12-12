@@ -25,6 +25,7 @@ class HermesShellActivity : ComponentActivity() {
 
     private var engineAlive by mutableStateOf(false)
     private var channelReady by mutableStateOf(false)
+    private var webUrl by mutableStateOf("")
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -37,16 +38,22 @@ class HermesShellActivity : ComponentActivity() {
                 while (true) {
                     engineAlive = HermesEngine.isRunning()
                     channelReady = HermesSessionClient.isReady()
+                    val u = HermesEngine.webUi()
+                    if (u.isNotEmpty() && u != webUrl) webUrl = u
                     delay(700)
                 }
             }
 
-            HermesMainScreen(
-                chat = chat,
-                engineAlive = engineAlive,
-                channelReady = channelReady,
-                onRestart = { restartEngine() }
-            )
+            if (webUrl.isNotEmpty()) {
+                HermesWebSurface(url = webUrl)
+            } else {
+                HermesMainScreen(
+                    chat = chat,
+                    engineAlive = engineAlive,
+                    channelReady = channelReady,
+                    onRestart = { restartEngine() }
+                )
+            }
         }
 
         lifecycleScope.launch {

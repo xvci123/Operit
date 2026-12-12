@@ -26,7 +26,8 @@ object HermesConfig {
         val model: String,
         val androidPermission: String,
         val dshMode: String,
-        val autostart: Boolean
+        val autostart: Boolean,
+        val uiMode: String
     )
 
     @Volatile
@@ -58,6 +59,7 @@ object HermesConfig {
         var permission = DEFAULT_PERMISSION
         var mode = DEFAULT_MODE
         var autostart = true
+        var uiMode = "web"
 
         val candidates = listOf(
             file(context),
@@ -77,12 +79,14 @@ object HermesConfig {
             permission = obj.optString("androidPermission").trim().uppercase().ifEmpty { DEFAULT_PERMISSION }
             mode = obj.optString("dshMode").trim().ifEmpty { DEFAULT_MODE }
             autostart = obj.optBoolean("engineAutostart", true)
+            uiMode = obj.optString("uiMode").trim().lowercase().ifEmpty { "web" }
             AppLogger.i(TAG, "读到配置：" + f.absolutePath)
             break
         }
 
         if (permission.isNotEmpty() && !validPermission(permission)) permission = DEFAULT_PERMISSION
-        return Values(apiKey, model, permission, mode, autostart)
+        if (uiMode != "native") uiMode = "web"
+        return Values(apiKey, model, permission, mode, autostart, uiMode)
     }
 
     fun validPermission(name: String): Boolean = when (name) {
@@ -104,7 +108,8 @@ object HermesConfig {
                   "model": "deepseek-v4-flash",
                   "androidPermission": "ACCESSIBILITY",
                   "dshMode": "danger-full-access",
-                  "engineAutostart": true
+                  "engineAutostart": true,
+                  "uiMode": "web"
                 }
                 """.trimIndent()
             )

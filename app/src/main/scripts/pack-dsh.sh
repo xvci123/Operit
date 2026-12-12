@@ -21,7 +21,7 @@ mkdir -p "$STAGE/dsh/node_modules/@deepseek-ai"
 for d in "$WORK"/node_modules/@deepseek-ai/*; do
   n=$(basename "$d")
   case "$n" in
-    dsh-client*|dsh-web-frontend|libreoffice*|dsh-office-to-pdf|dsh-experimental-browser-use*|dsh-experimental-computer-use*|dsh-experimental-speech*) continue ;;
+    libreoffice*|dsh-office-to-pdf|dsh-experimental-browser-use*|dsh-experimental-computer-use*|dsh-experimental-speech*) continue ;;
   esac
   cp -r "$d" "$STAGE/dsh/node_modules/@deepseek-ai/$n"
 done

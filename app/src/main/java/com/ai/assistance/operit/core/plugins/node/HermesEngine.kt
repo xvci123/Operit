@@ -23,6 +23,8 @@ object HermesEngine {
     private const val KEY_WAIT_TOTAL_MS = 60_000L
     private const val PLACEHOLDER_KEY = "sk-placeholder"
     const val STREAM_PORT = 8789
+    const val WEB_PORT = 8787
+    private const val WEB_TIMEOUT_MS = 120_000L
 
     private val log = StringBuilder()
 
@@ -37,6 +39,11 @@ object HermesEngine {
     private var bridgePort: Int = -1
 
     private var streamPort: Int = -1
+
+    @Volatile
+    private var webUrl: String = ""
+
+    fun webUi(): String = webUrl
 
     private var statusUri: Uri? = null
 
@@ -77,6 +84,7 @@ object HermesEngine {
         val app = context.applicationContext
         try {
             note(app, "== 引擎启动 ==")
+            webUrl = ""
             HermesConfig.ensureTemplate(app)
             applyAndroidPermission(app)
             val libDir = prepareLibs(app)
@@ -212,9 +220,14 @@ object HermesEngine {
     private fun ensureProfile(context: Context) {
         val prof = File(File(context.filesDir, "hermes/dsh-home"), "profiles/$PROFILE")
         prof.mkdirs()
+        val bundles = if (HermesConfig.load(context).uiMode == "web") {
+            """["@deepseek-ai/dsh-base","@deepseek-ai/dsh-web-app"]"""
+        } else {
+            """["@deepseek-ai/dsh-base","@deepseek-ai/dsh-sdk-app"]"""
+        }
         File(prof, "package.json").writeText(
             """{"name":"dsh-profile-$PROFILE","private":true,"dependencies":{},""" +
-                """"dsh":{"profile":{"bundles":["@deepseek-ai/dsh-base","@deepseek-ai/dsh-sdk-app"]}}}"""
+                """"dsh":{"profile":{"bundles":$bundles}}}"""
         )
         File(prof, "cordis.yml").writeText("[]\n")
         val listen = if (bridgePort > 0) bridgePort else HermesMcpBridge.PORT
@@ -384,6 +397,63 @@ object HermesEngine {
             if (fileMode.isNotEmpty()) fileMode else HermesModeStore.current(context)
     }
 
+    private fun runWebApp(
+        context: Context,
+        libDir: File,
+        key: String,
+        exe: File,
+        bin: File,
+        work: File
+    ) {
+        val port = freePort(WEB_PORT)
+        val pb = ProcessBuilder(
+            exe.absolutePath,
+            "--expose-internals",
+            bin.absolutePath,
+            "--profile",
+            PROFILE,
+            "--host",
+            "127.0.0.1",
+            "--port",
+            port.toString(),
+            "--no-open"
+        )
+        pb.directory(work)
+        applyEnv(pb, libDir, context)
+        pb.environment()["DEEPSEEK_API_KEY"] = key
+        pb.redirectErrorStream(true)
+        val proc = pb.start()
+        process = proc
+
+        val reader = proc.inputStream.bufferedReader()
+        Thread({
+            try {
+                while (true) {
+                    val line = reader.readLine() ?: break
+                    if (line.contains("dsh web:")) {
+                        val url = line.substringAfter("dsh web:").trim()
+                        if (url.startsWith("http")) {
+                            webUrl = url
+                            note(context, "界面地址就绪（端口 " + port + "）")
+                        }
+                    }
+                }
+            } catch (_: Throwable) {
+            }
+        }, "hermes-web-reader").start()
+
+        val deadline = System.currentTimeMillis() + WEB_TIMEOUT_MS
+        while (System.currentTimeMillis() < deadline) {
+            if (webUrl.isNotEmpty()) return
+            if (!proc.isAlive) {
+                note(context, "引擎进程退出，退出码=" + runCatching { proc.exitValue() }.getOrDefault(-1))
+                return
+            }
+            Thread.sleep(300)
+        }
+        note(context, "界面启动超时（" + (WEB_TIMEOUT_MS / 1000) + " 秒）")
+    }
+
     private fun runSession(context: Context, libDir: File, key: String) {
         val exe = File(context.applicationInfo.nativeLibraryDir, "libnodebin.so")
         if (!exe.exists()) {
@@ -400,6 +470,11 @@ object HermesEngine {
             "密钥：" + if (usableKey(key)) "已读到（来源 " + keySource + "，长度 " + key.length + "）"
             else "读不到（来源 " + keySource + "，长度 " + key.length + "）"
         )
+
+        if (HermesConfig.load(context).uiMode == "web") {
+            runWebApp(context, libDir, key, exe, bin, work)
+            return
+        }
 
         val pb = ProcessBuilder(exe.absolutePath, "--expose-internals", bin.absolutePath, "--profile", PROFILE)
         pb.directory(root)
