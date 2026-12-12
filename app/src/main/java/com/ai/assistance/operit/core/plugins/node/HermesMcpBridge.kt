@@ -1,12 +1,14 @@
 package com.ai.assistance.operit.core.plugins.node
 
 import android.content.Context
+import com.ai.assistance.operit.core.hermes.HermesAccessibilityService
 import com.ai.assistance.operit.core.tools.AIToolHandler
 import com.ai.assistance.operit.data.model.AITool
 import com.ai.assistance.operit.data.model.ToolParameter
 import com.ai.assistance.operit.util.AppLogger
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.File
 import java.io.InputStream
 import java.io.OutputStream
 import java.net.InetAddress
@@ -163,6 +165,12 @@ class HermesMcpBridge(private val context: Context, private val port: Int) {
         if (PHONE_TOOLS.none { it.name == name }) {
             return "没有这个手机工具：$name"
         }
+        // 先走自己的无障碍服务，不依赖任何配套应用
+        val own = HermesAccessibilityService.isReady()
+        if (own) {
+            val direct = runCatching { callDirect(name, args) }.getOrNull()
+            if (direct != null) return direct
+        }
         val params = ArrayList<ToolParameter>()
         args.keys().forEach { k ->
             val v = args.opt(k)
@@ -178,6 +186,107 @@ class HermesMcpBridge(private val context: Context, private val port: Int) {
             "调用异常：" + t.javaClass.simpleName + " / " + (t.message ?: "")
         }
     }
+
+    /** 用进程内的无障碍服务直接干活。服务没开时返回 null，交给旧路径。 */
+    private fun callDirect(name: String, args: JSONObject): String? {
+        val a = HermesAccessibilityService
+        return when (name) {
+            "get_page_info" -> {
+                val text = a.dumpScreen()
+                if (text.isBlank()) null
+                else "{"app":\"" + a.currentPackage() + "\",\"activity\":\"" +
+                    a.currentActivity() + "\",\"screen\":\"" + escape(text) + "\"}"
+            }
+
+            "tap" -> {
+                val x = args.optInt("x", -1)
+                val y = args.optInt("y", -1)
+                if (x < 0 || y < 0) "失败：缺少坐标"
+                else if (a.click(x, y)) "已点击 ($x,$y)" else "失败：点击没生效"
+            }
+
+            "swipe" -> {
+                val x1 = args.optInt("x1", -1)
+                val y1 = args.optInt("y1", -1)
+                val x2 = args.optInt("x2", -1)
+                val y2 = args.optInt("y2", -1)
+                val d = args.optLong("duration", 300L)
+                if (x1 < 0 || y1 < 0 || x2 < 0 || y2 < 0) "失败：缺少坐标"
+                else if (a.swipe(x1, y1, x2, y2, d)) "已滑动" else "失败：滑动没生效"
+            }
+
+            "capture_screenshot" -> {
+                val path = args.optString("file_path").ifEmpty {
+                    File(context.filesDir, "hermes/shots/shot-" + System.currentTimeMillis() + ".png").absolutePath
+                }
+                if (a.screenshot(path)) "已截图：$path" else "失败：截图没成功"
+            }
+
+            "start_app" -> {
+                val pkg = args.optString("package_name")
+                if (pkg.isBlank()) "失败：缺少包名"
+                else {
+                    val intent = context.packageManager.getLaunchIntentForPackage(pkg)
+                    if (intent == null) "失败：没有这个应用 $pkg"
+                    else {
+                        intent.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                        context.startActivity(intent)
+                        "已打开 $pkg"
+                    }
+                }
+            }
+
+            "list_installed_apps" -> {
+                val withSystem = args.optBoolean("include_system", false)
+                val list = mutableListOf<String>()
+                context.packageManager.getInstalledApplications(0).forEach { info ->
+                    val isSystem = (info.flags and android.content.pm.ApplicationInfo.FLAG_SYSTEM) != 0
+                    if (withSystem || !isSystem) {
+                        val label = runCatching { context.packageManager.getApplicationLabel(info).toString() }.getOrDefault(info.packageName)
+                        list.add(label + "|" + info.packageName)
+                    }
+                }
+                list.sort()
+                "共 ${list.size} 个：\n" + list.joinToString("\n")
+            }
+
+            "send_notification" -> {
+                val title = args.optString("title").ifEmpty { "Hermes" }
+                val message = args.optString("message")
+                val nm = context.getSystemService(android.app.NotificationManager::class.java)
+                if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
+                    val ch = android.app.NotificationChannel(
+                        "hermes_agent", "Hermes 助手", android.app.NotificationManager.IMPORTANCE_DEFAULT
+                    )
+                    nm.createNotificationChannel(ch)
+                }
+                val n = android.app.Notification.Builder(context, "hermes_agent")
+                    .setContentTitle(title)
+                    .setContentText(message)
+                    .setSmallIcon(android.R.drawable.stat_notify_chat)
+                    .setAutoCancel(true)
+                    .build()
+                nm.notify(System.currentTimeMillis().toInt(), n)
+                "已发通知"
+            }
+
+            "get_notifications" -> {
+                val limit = args.optInt("limit", 20)
+                val list = com.ai.assistance.operit.core.hermes.HermesNotificationListener.recent(limit)
+                if (list.isEmpty()) "通知栏是空的，或者还没给通知使用权"
+                else list.joinToString("\n")
+            }
+
+            else -> null
+        }
+    }
+
+    private fun escape(text: String): String =
+        text.replace("\\", "\\\\")
+            .replace("\"", "\\\"")
+            .replace("\n", "\\n")
+            .replace("\r", "")
+            .replace("\t", " ")
 
     private fun ok(id: Any?, result: JSONObject): String =
         JSONObject().apply {
