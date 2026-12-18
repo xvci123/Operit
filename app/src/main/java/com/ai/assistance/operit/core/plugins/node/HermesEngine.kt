@@ -295,9 +295,52 @@ object HermesEngine {
                 "      name: './stream-relay.mjs'\n" +
                 "      config:\n" +
                 "        port: " + relay + "\n" +
-                userPlugins
+                userPlugins +
+                "- id: system-prompt\n" +
+                "  config:\n" +
+                "    includeHarnessIdentity: true\n" +
+                "    includeRuntimeContext: true\n" +
+                "    personaPrefix: >-\n" +
+                "      You are Hermes, an AI assistant running inside an Android app on\n" +
+                "      the user's phone. You operate the phone directly when the user\n" +
+                "      asks: read the screen, tap and swipe, take screenshots, launch\n" +
+                "      apps, and read notifications through the phone tools. Prefer\n" +
+                "      doing over explaining.\n" +
+                "    personaSuffix: >-\n" +
+                "      Your working directory is {{cwd}}. The device is an Android\n" +
+                "      phone: /system/bin/sh, no desktop, limited memory.\n"
         )
         File(prof, "node_modules").mkdirs()
+        ensureAgentsMd(context)
+    }
+
+    /**
+     * 写一份全局指令（$DSH_HOME/AGENTS.md）。DSHA 启动时会自动读进上下文，
+     * 相当于告诉它"你现在在一台安卓手机上"。
+     */
+    private fun ensureAgentsMd(context: Context) {
+        val home = File(context.filesDir, "hermes/dsh-home")
+        val f = File(home, "AGENTS.md")
+        if (f.exists()) return
+        runCatching {
+            home.mkdirs()
+            f.writeText(
+                "# This device\n\n" +
+                    "This is an **Android phone**, not a desktop. You run inside the Hermes app.\n\n" +
+                    "- Shell is Android's `/system/bin/sh`: GNU tools are mostly missing, there is no apt,\n" +
+                    "  and no sudo unless the user granted root.\n" +
+                    "- The working directory is the app workspace. Files outside it may be unreadable.\n" +
+                    "- The user reads you on a phone screen: keep answers short and avoid dumping huge output.\n\n" +
+                    "## Phone tools (MCP server `phone`)\n\n" +
+                    "- `get_page_info` reads the current screen: visible text plus control positions.\n" +
+                    "  Always do this before tapping, because positions change between screens.\n" +
+                    "- `tap(x, y)` and `swipe(x1, y1, x2, y2, duration)` act on those positions.\n" +
+                    "- `capture_screenshot` saves the screen to a file.\n" +
+                    "- `start_app(package_name)` and `list_installed_apps` handle apps.\n" +
+                    "- `get_notifications` and `send_notification` handle the notification shade.\n\n" +
+                    "Read the screen, act, then read it again to confirm the result.\n"
+            )
+        }
     }
 
     /** 把用户启用的插件复制进 profile/node_modules，并返回 patch 条目。 */
