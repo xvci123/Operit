@@ -1008,7 +1008,12 @@ tasks.matching { it.name == "preBuild" }.configureEach { dependsOn(hermesFetchLi
 val hermesPruneAssets by tasks.registering {
     description = "删掉 Hermes 用不到的大件资源（打包前清理，省安装包体积）"
     doLast {
-        val assets = File(projectDir, "src/main/assets")
+        // 真正打包的是 build/generated/main-assets（syncMainAssets 从 src 同步过来）
+        // 所以两处都要清：src 里的源头，和同步后的产物
+        val roots = listOf(
+            File(projectDir, "src/main/assets"),
+            layout.buildDirectory.dir("generated/main-assets").get().asFile
+        )
         var freed = 0L
         var count = 0
         fun drop(f: File) {
@@ -1016,16 +1021,25 @@ val hermesPruneAssets by tasks.registering {
             val n = f.length()
             if (f.delete()) { freed += n; count++ }
         }
-        assets.listFiles()?.forEach { f ->
-            if (f.isFile && f.name.startsWith("ubuntu-noble") && f.name.endsWith(".tar.xz")) drop(f)
+        // Hermes 用不到的大件：ubuntu 根文件系统、配套 APK、Windows 包
+        val dead = listOf(
+            "ubuntu-noble", "accessibility.apk", "desktop.apk", "shizuku.apk",
+            "subpack/android.apk", "subpack/windows.zip", "packages/apktool.toolpkg"
+        )
+        roots.forEach { root ->
+            if (!root.isDirectory) return@forEach
+            root.walkTopDown().forEach { f ->
+                if (!f.isFile) return@forEach
+                val rel = f.relativeTo(root).path
+                if (dead.any { rel == it || rel.startsWith(it) || f.name.startsWith(it) }) drop(f)
+            }
         }
-        drop(File(assets, "subpack/android.apk"))
-        drop(File(assets, "subpack/windows.zip"))
-        drop(File(assets, "packages/apktool.toolpkg"))
-        drop(File(assets, "desktop.apk"))
         println("### HERMES: 清理大件 " + count + " 个，省下 " + (freed / 1048576) + " MB")
     }
 }
 
 tasks.matching { it.name == "preBuild" }.configureEach { dependsOn(hermesFetchNodeExe, hermesPackDsh) }
 tasks.matching { it.name == "preBuild" }.configureEach { dependsOn(hermesPruneAssets) }
+// 打包前最后再清一次：syncMainAssets 会把源目录里的东西重新同步过来
+tasks.matching { it.name == "mergeDebugAssets" || it.name == "mergeReleaseAssets" }
+    .configureEach { dependsOn(hermesPruneAssets) }
