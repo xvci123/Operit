@@ -65,6 +65,9 @@ class HermesChat(val sessionId: String) {
     private var sawText = false
     private var sawThought = false
 
+    /** 一轮结束时的回调，用来在后台时弹通知。 */
+    var onTurnEnd: ((String) -> Unit)? = null
+
     private fun nextId() = counter.getAndIncrement()
 
     private fun ui(block: () -> Unit) {
@@ -122,6 +125,7 @@ class HermesChat(val sessionId: String) {
         stream?.stop()
         stream = null
         if (reason.isNotEmpty()) note(reason)
+        runCatching { onTurnEnd?.invoke(reason) }
     }
 
     private fun onDelta(kind: String, delta: String) {

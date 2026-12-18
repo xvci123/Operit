@@ -1,7 +1,11 @@
 package com.ai.assistance.operit.ui.hermes
 
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.compose.setContent
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -10,6 +14,8 @@ import androidx.compose.runtime.setValue
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.lifecycleScope
 import com.ai.assistance.operit.core.application.OperitApplication
+import com.ai.assistance.operit.core.hermes.HermesNotifier
+import com.ai.assistance.operit.core.hermes.HermesOnboardingStore
 import com.ai.assistance.operit.core.plugins.node.HermesConfig
 import com.ai.assistance.operit.core.plugins.node.HermesEngine
 import com.ai.assistance.operit.core.plugins.node.HermesNodeRuntime
@@ -30,9 +36,34 @@ class HermesShellActivity : ComponentActivity() {
     private var showSettings by mutableStateOf(false)
     private var settings by mutableStateOf(readSettings())
 
+    /** 0 欢迎页 · 1 首次引导 · 2 主界面 */
+    private var stage by mutableStateOf(0)
+
+    private var foreground by mutableStateOf(false)
+
+    private val askNotification = registerForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         WindowCompat.setDecorFitsSystemWindows(window, false)
+
+        stage = when {
+            HermesOnboardingStore.isDone(this) -> 2
+            HermesOnboardingStore.isWelcomeSeen(this) -> 1
+            else -> 0
+        }
+
+        chat.onTurnEnd = { reason ->
+            if (!foreground) HermesNotifier.turnDone(this, reason)
+        }
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) {
+            runCatching { askNotification.launch(Manifest.permission.POST_NOTIFICATIONS) }
+        }
 
         AppLogger.i(TAG, "Hermes 外壳启动")
 
@@ -45,8 +76,24 @@ class HermesShellActivity : ComponentActivity() {
                 }
             }
 
-            if (showSettings) {
-                HermesSettingsScreen(
+            when {
+                stage == 0 -> HermesWelcomeScreen(
+                    onStart = {
+                        HermesOnboardingStore.markWelcomeSeen(this)
+                        stage = 1
+                    }
+                )
+
+                stage == 1 -> HermesOnboardingScreen(
+                    onSetPermission = { HermesSettingsStore.setPermission(this, it) },
+                    onSaveKey = { HermesSettingsStore.setKey(this, it) },
+                    onFinish = {
+                        HermesOnboardingStore.markDone(this)
+                        stage = 2
+                    }
+                )
+
+                showSettings -> HermesSettingsScreen(
                     state = settings,
                     engineAlive = engineAlive,
                     onSaveKey = { k ->
@@ -68,8 +115,8 @@ class HermesShellActivity : ComponentActivity() {
                     onRestart = { restartEngine() },
                     onBack = { showSettings = false }
                 )
-            } else {
-                HermesMainScreen(
+
+                else -> HermesMainScreen(
                     chat = chat,
                     engineAlive = engineAlive,
                     channelReady = channelReady,
@@ -92,6 +139,17 @@ class HermesShellActivity : ComponentActivity() {
             }
             HermesNodeRuntime.startAsync(this@HermesShellActivity)
         }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        foreground = true
+        HermesNotifier.clear(this)
+    }
+
+    override fun onPause() {
+        foreground = false
+        super.onPause()
     }
 
     private fun readSettings(): HermesSettingsState {
