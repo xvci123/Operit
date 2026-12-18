@@ -22,6 +22,7 @@ object HermesSettingsStore {
             put("dshMode", v.dshMode)
             put("engineAutostart", v.autostart)
             put("uiMode", v.uiMode)
+            put("baseUrl", v.baseUrl)
         }
     }
 
@@ -57,6 +58,12 @@ object HermesSettingsStore {
     fun setKey(context: Context, key: String): Boolean {
         val v = snapshot(context)
         v.put("apiKey", key.trim())
+        return save(context, v)
+    }
+
+    fun setBaseUrl(context: Context, url: String): Boolean {
+        val v = snapshot(context)
+        v.put("baseUrl", url.trim())
         return save(context, v)
     }
 

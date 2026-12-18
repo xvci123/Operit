@@ -496,6 +496,8 @@ object HermesEngine {
         env["HOME"] = context.filesDir.absolutePath
         env["DSH_HOME"] = File(context.filesDir, "hermes/dsh-home").absolutePath
         val fileMode = HermesConfig.load(context).dshMode
+        val base = HermesConfig.load(context).baseUrl
+        if (base.isNotEmpty()) env["DEEPSEEK_BASE_URL"] = base
         env["DSH_PERMISSION_MODE"] =
             if (fileMode.isNotEmpty()) fileMode else HermesModeStore.current(context)
     }

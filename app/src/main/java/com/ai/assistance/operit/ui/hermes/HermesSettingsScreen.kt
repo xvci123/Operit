@@ -42,7 +42,8 @@ data class HermesSettingsState(
     val apiKey: String,
     val model: String,
     val permission: String,
-    val mode: String
+    val mode: String,
+    val baseUrl: String = ""
 )
 
 @Composable
@@ -51,6 +52,7 @@ fun HermesSettingsScreen(
     engineAlive: Boolean,
     onSaveKey: (String) -> Unit,
     onSaveModel: (String) -> Unit,
+    onSaveBaseUrl: (String) -> Unit,
     onSavePermission: (String) -> Unit,
     onSaveMode: (String) -> Unit,
     onRestart: () -> Unit,
@@ -58,6 +60,7 @@ fun HermesSettingsScreen(
 ) {
     var key by remember(state.apiKey) { mutableStateOf(state.apiKey) }
     var model by remember(state.model) { mutableStateOf(state.model) }
+    var baseUrl by remember(state.baseUrl) { mutableStateOf(state.baseUrl) }
     var reveal by remember { mutableStateOf(false) }
     var note by remember { mutableStateOf("") }
 
@@ -150,6 +153,24 @@ fun HermesSettingsScreen(
                 placeholder = "deepseek-v4-flash",
                 secret = false,
                 onValueChange = { model = it }
+            )
+
+            HermesField(
+                label = "接口地址（留空用官方）",
+                value = baseUrl,
+                placeholder = "https://api.deepseek.com",
+                secret = false,
+                onValueChange = { baseUrl = it }
+            )
+
+            HermesButton(
+                text = "保存接口地址",
+                enabled = true,
+                primary = false,
+                onClick = {
+                    onSaveBaseUrl(baseUrl.trim())
+                    note = "接口地址已保存"
+                }
             )
 
             HermesButton(

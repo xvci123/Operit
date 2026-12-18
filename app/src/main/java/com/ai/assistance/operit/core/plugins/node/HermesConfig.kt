@@ -27,7 +27,8 @@ object HermesConfig {
         val androidPermission: String,
         val dshMode: String,
         val autostart: Boolean,
-        val uiMode: String
+        val uiMode: String,
+        val baseUrl: String
     )
 
     @Volatile
@@ -60,6 +61,7 @@ object HermesConfig {
         var mode = DEFAULT_MODE
         var autostart = true
         var uiMode = "native"
+        var baseUrl = ""
         var found = false
 
         // sdcard 在前：用户改的是那份；私有目录那份只是权限丢了时的后备
@@ -82,6 +84,7 @@ object HermesConfig {
             mode = obj.optString("dshMode").trim().ifEmpty { DEFAULT_MODE }
             autostart = obj.optBoolean("engineAutostart", true)
             uiMode = obj.optString("uiMode").trim().lowercase().ifEmpty { "native" }
+            baseUrl = obj.optString("baseUrl").trim()
             AppLogger.i(TAG, "读到配置：" + f.absolutePath)
             found = true
             if (f.absolutePath != File(context.filesDir, "hermes/config.json").absolutePath) {
@@ -99,7 +102,7 @@ object HermesConfig {
         }
         if (permission.isNotEmpty() && !validPermission(permission)) permission = DEFAULT_PERMISSION
         if (uiMode != "web") uiMode = "native"
-        return Values(apiKey, model, permission, mode, autostart, uiMode)
+        return Values(apiKey, model, permission, mode, autostart, uiMode, baseUrl)
     }
 
     private fun defaultDocument(): String =
@@ -111,7 +114,8 @@ object HermesConfig {
           "androidPermission": "ACCESSIBILITY",
           "dshMode": "danger-full-access",
           "engineAutostart": true,
-          "uiMode": "native"
+          "uiMode": "native",
+          "baseUrl": ""
         }
         """.trimIndent() + "\n"
 

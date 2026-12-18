@@ -104,6 +104,10 @@ class HermesShellActivity : ComponentActivity() {
                         HermesSettingsStore.setModel(this, m)
                         settings = readSettings()
                     },
+                    onSaveBaseUrl = { u ->
+                        HermesSettingsStore.setBaseUrl(this, u)
+                        settings = readSettings()
+                    },
                     onSavePermission = { p ->
                         HermesSettingsStore.setPermission(this, p)
                         settings = readSettings()
@@ -158,7 +162,8 @@ class HermesShellActivity : ComponentActivity() {
             apiKey = v.apiKey,
             model = v.model,
             permission = v.androidPermission.ifEmpty { "STANDARD" },
-            mode = v.dshMode.ifEmpty { "danger-full-access" }
+            mode = v.dshMode.ifEmpty { "danger-full-access" },
+            baseUrl = v.baseUrl
         )
     }
 
