@@ -34,7 +34,9 @@ class HermesShellActivity : ComponentActivity() {
     private var engineAlive by mutableStateOf(false)
     private var channelReady by mutableStateOf(false)
     private var showSettings by mutableStateOf(false)
-    private var settings by mutableStateOf(readSettings())
+    private var settings by mutableStateOf(
+        HermesSettingsState(apiKey = "", model = "", permission = "STANDARD", mode = "danger-full-access")
+    )
 
     /** 0 欢迎页 · 1 首次引导 · 2 主界面 */
     private var stage by mutableStateOf(0)
@@ -48,6 +50,8 @@ class HermesShellActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         WindowCompat.setDecorFitsSystemWindows(window, false)
+
+        settings = readSettings()
 
         stage = when {
             HermesOnboardingStore.isDone(this) -> 2

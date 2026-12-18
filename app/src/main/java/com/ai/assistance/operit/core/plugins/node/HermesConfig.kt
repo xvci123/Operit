@@ -65,11 +65,13 @@ object HermesConfig {
         var found = false
 
         // sdcard 在前：用户改的是那份；私有目录那份只是权限丢了时的后备
-        val candidates = listOf(
-            file(context),
-            File(context.getExternalFilesDir(null) ?: context.filesDir, "config.json"),
-            File(context.filesDir, "hermes/config.json")
-        )
+        // 任何一条取路径失败（比如 Context 还没挂上）都不能让整个读取炸掉
+        val candidates = ArrayList<File>()
+        runCatching { candidates.add(file(context)) }
+        runCatching {
+            context.getExternalFilesDir(null)?.let { candidates.add(File(it, "config.json")) }
+        }
+        runCatching { candidates.add(File(context.filesDir, "hermes/config.json")) }
         for (f in candidates) {
             val text = try {
                 if (!f.isFile) continue
