@@ -1010,10 +1010,18 @@ val hermesPruneAssets by tasks.registering {
     doLast {
         // 真正打包的是 build/generated/main-assets（syncMainAssets 从 src 同步过来）
         // 所以两处都要清：src 里的源头，和同步后的产物
-        val roots = listOf(
+        val roots = mutableListOf(
             File(projectDir, "src/main/assets"),
             layout.buildDirectory.dir("generated/main-assets").get().asFile
         )
+        // 其它模块自带的 assets 也会被合并进 APK——terminal 子模块里就有 61MB 的 ubuntu 根文件系统
+        rootProject.projectDir.listFiles()?.forEach { d ->
+            if (!d.isDirectory) return@forEach
+            val a = File(d, "src/main/assets")
+            if (a.isDirectory && a.canonicalFile != File(projectDir, "src/main/assets").canonicalFile) {
+                roots.add(a)
+            }
+        }
         var freed = 0L
         var count = 0
         fun drop(f: File) {
