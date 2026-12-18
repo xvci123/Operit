@@ -13,6 +13,7 @@
 | 2 | `02-status-and-gaps.md` | 做到哪了、**已知漏洞**、建议顺序 |
 | 3 | `03-quickstart.md` | 怎么装、怎么填密钥、几个坑 |
 | 4 | `06-slim-task.md` | **一件具体可执行的活**（收益最大、边界最清楚） |
+| 5 | `07-phone-tools.md` | **手机工具（MCP 桥）：现有 8 个 + 该补的 + 怎么加一个** |
 
 ---
 
@@ -27,6 +28,7 @@ hermes-docs/
 ├── 04-ui-inventory.md      界面要显示什么（57 种事件 + 50 个界面模块）
 ├── 05-core-and-settings.md    核心骨架 + 10 个必须留口子的设置点
 ├── 06-slim-task.md        APK 瘦身：325 MB → 150 MB
+├── 07-phone-tools.md      手机工具：现有 8 个、待补清单、加工具的四步
 ├── apk/
 │   └── Hermes-Operit.apk   最新可安装的包（324 MB）
 └── history/               早期方案，仅供参考（可能已过时）

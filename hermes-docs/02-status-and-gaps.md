@@ -53,7 +53,7 @@ DSHA 引擎（node，sdk 模式，profile = hermes）
 | 配置系统 | `HermesConfig.kt` / `HermesSettingsStore.kt` | 跑得起来 |
 | 会话通道 | `HermesSessionClient.kt` | 握手成功过 |
 | 流式吐字 | `HermesStreamClient.kt` + `assets/hermes/stream-relay.mjs` | 没验证 |
-| 手机工具桥（8 个） | `HermesMcpBridge.kt` | 没验证 |
+| 手机工具桥（8 个，清单见 `07-phone-tools.md`） | `HermesMcpBridge.kt` | 没验证 |
 | 自己的无障碍服务 | `core/hermes/HermesAccessibilityService.kt` | 没验证 |
 | 自己的通知监听 | `core/hermes/HermesNotificationListener.kt` | 没验证 |
 | 任务通知 | `core/hermes/HermesNotifier.kt` | 没验证 |
@@ -101,7 +101,12 @@ Operit 那套依赖外部配套 App 的老路（那个 App 不存在）→ 直�
 ### 9. 划掉 App 引擎就死
 前台服务被系统回收。
 
-### 10. 正式包没日志
+### 10. 手机工具能点不能打字
+8 个手机工具里**没有输入文字、没有返回键、没有长按**。
+无障碍服务里这三样其实都写好了，只是没暴露成工具（不到 60 行）。
+→ 详见 `07-phone-tools.md`（含待补清单和加工具的四步）。
+
+### 11. 正式包没日志
 `Download/Hermes/hermes-<时间>.txt` 只在 DEBUG 版写，崩溃了只能靠截图。
 
 ---
@@ -124,7 +129,7 @@ Operit 那套依赖外部配套 App 的老路（那个 App 不存在）→ 直�
 | 1 | **让 AI 回第一句话** | 不通后面全白干 |
 | 2 | 补审批回话口子 | 要命漏洞，AI 干活必须能拍板 |
 | 3 | 会话列表 + 历史 | 完整 harness 的基本盘 |
-| 4 | 清 Operit 旧代码 | 之后每次迭代快一倍（见 `06-瘦身任务书.md`） |
+| 4 | 清 Operit 旧代码 | 之后每次迭代快一倍（见 `06-slim-task.md`） |
 | 5 | 界面换皮 | 用户最想要的，但要等前面稳了 |
 | 6 | 传图、模型高级设置、jobs 通知 | 补功能 |
 | 7 | 权限另外两档、插件依赖解析 | 补边角 |
